@@ -46,6 +46,8 @@ pub(crate) mod page_tools;
 pub(crate) mod pictures;
 mod presenter;
 pub mod rulers;
+#[cfg(target_os = "macos")]
+mod scroll_indicators;
 pub mod scroll_speed;
 mod selection;
 pub(super) mod signature_drag;
@@ -1460,6 +1462,8 @@ fn page_before(ui: &mut egui::Ui, body: &PageBody<'_>, callbacks: &mut PageCallb
 
 #[allow(clippy::cognitive_complexity)]
 fn page_body(ui: &mut egui::Ui, body: &PageBody<'_>, callbacks: &mut PageCallbacks<'_, '_>) {
+    #[cfg(target_os = "macos")]
+    scroll_indicators::paint(ui, body.rect);
     let PageCallbacks { session, cx, out, parts, field_arrived, .. } = callbacks;
     session.placed.clear();
     session.placed.extend_from_slice(body.pages);
