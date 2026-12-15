@@ -637,6 +637,13 @@ impl PdfCraftApp {
             root.set_theme(theme);
         }
         root.sizes = Arc::clone(sizes);
+        #[cfg(target_os = "macos")]
+        {
+            // The document tabs, mode strip and command search share the theme's label and body
+            // styles. The medium text step grows their glyphs and line heights independently of
+            // the display's backing scale and the size of icons and controls.
+            root.text_size = craft::theme::TextSize::Medium;
+        }
         // Windows caption buttons and the free title band keep the normal arrow while remaining draggable.
         #[cfg(windows)]
         root.values.set(craft::ui::contract::MoveBandCursor::Arrow);

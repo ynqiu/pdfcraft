@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use craft::behavior::{DisplayOrder, IconId, ItemSource, SelectionChange};
+use craft::behavior::{DisplayOrder, IconId, ItemSource, Proposal, SelectionChange};
 use craft::keymap::CommandRef;
 use craft::ui::bars::{Bar, BarKind};
 use craft::ui::buttons::{CommandSearch, IconButton};
@@ -10,6 +10,7 @@ use craft::ui::contract::{Bind, CollectionEvent, Pad, Props as _, Show as _, Sho
 use craft::ui::layout_components::Row;
 use craft::ui::menu::HelpEntry;
 use craft::ui::patterns::panels::CommandPalette;
+use craft::ui::runtime::env::Env;
 use craft::ui::tabs::{Tab, TabKind, TabStrip};
 
 use pdfcraft_engine::catalog::{Availability, TOOL_GROUPS};
@@ -42,6 +43,10 @@ impl DisplayOrder<usize> for ModeTabs {
 
 impl ItemSource<usize> for ModeTabs {}
 
+fn mode_tab(label: &'static str) -> Tab<'static> {
+    Tab::new(tl!(label)).kind(TabKind::Text).text_role(craft::theme::TypeRole::Label)
+}
+
 /// Draw the menus, the mode strip and the buttons after it, then the command palette over them.
 pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let hidden = app.hidden_interface();
@@ -51,8 +56,14 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
             // The mode bar insets its controls by the control pad. Give the menu titles the same inset.
             Row::new().pad(Pad::Control).show(ui, |ui, _| app.menu_bar_ui(ui));
         }
-        // Production replaces the search field with its icon when the field cannot keep its minimum width.
-        let compact_search = ui.available_width() < 140.0 + 116.0;
+        // Keep every workspace name visible before giving room to the wide search opener. Both the
+        // translated labels and the preferred field width change with the theme's text size.
+        let search = || CommandSearch::new("view.palette", tl!("Find tools and commands"));
+        let env = Env::of(ui);
+        let mode_width: f32 = MODES.iter().map(|(_, label)| mode_tab(label).measure_in(ui, Proposal::Ideal).x).sum();
+        let button_width = IconButton::command(IconId::new("save"), "file.save").measure_in(ui, Proposal::Ideal).x;
+        let group_spacing = 2.0 * env.tokens.space.pad.control + env.tokens.space.gap.stack + 3.0 * env.tokens.space.gap.row;
+        let compact_search = ui.available_width() < mode_width + search().measure_in(ui, Proposal::Ideal).x + 3.0 * button_width + group_spacing;
         // Below room for the current mode, the search icon and the three document buttons, the buttons give way
         // (their commands stay in the menus and on their shortcuts) so the search never lands on the strip.
         let document_buttons = ui.available_width() >= 200.0;
@@ -67,7 +78,7 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                 if compact_search {
                     IconButton::command(IconId::new("search"), "view.palette").label(tl!("Find tools and commands")).show(ui);
                 } else {
-                    CommandSearch::new("view.palette", tl!("Find tools and commands")).show(ui);
+                    search().show(ui);
                 }
                 // Production puts the search first and the document buttons at the right edge.
                 if document_buttons {
@@ -86,8 +97,7 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                     Some(at) => strip.shown(at),
                     None => strip,
                 };
-                let out = strip
-                    .show_items(ui, &ModeTabs, &mut |key, _| Tab::new(tl!(MODES[*key % MODES.len()].1)).text_role(craft::theme::TypeRole::Label));
+                let out = strip.show_items(ui, &ModeTabs, &mut |key, _| mode_tab(MODES[*key % MODES.len()].1));
                 for event in out.response.events {
                     if let CollectionEvent::Selection(SelectionChange::Set(keys)) = event
                         && let Some((mode, _)) = keys.last().and_then(|at| MODES.get(*at))

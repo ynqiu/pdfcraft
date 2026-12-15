@@ -81,6 +81,22 @@ fn at_the_minimum_width_the_menus_the_modes_and_search_stay_reachable() {
     assert!(!bar.intersects(search), "the menus and the search do not overlap: {bar:?} {search:?}");
 }
 
+#[test]
+fn the_search_opener_leaves_room_for_the_last_mode_in_a_narrow_window() {
+    let mut h = harness(egui::vec2(MIN_WINDOW_SIZE[0], MIN_WINDOW_SIZE[1]));
+    let ctx = h.ctx.clone();
+    h.state_mut().open_bytes(&ctx, "reading.pdf", None, fixture(1)).unwrap();
+    // With the menus outside the window (the usual macOS layout), the modes start the bar.
+    h.state_mut().views[0].interface.hidden.menubar = true;
+    h.run_steps(6);
+    let search = h.get_by_label("Find tools and commands").rect();
+    let sign = h.get_by_role_and_label(Role::Tab, "E-Sign");
+    assert!(sign.rect().right() <= search.left(), "the search covers the end of the mode strip: {:?} {search:?}", sign.rect());
+    sign.click();
+    h.run_steps(3);
+    assert_eq!(h.state().mode, pdfcraft_ui_egui::Mode::Sign);
+}
+
 fn fixture(n: usize) -> Vec<u8> {
     let mut objs: Vec<String> = vec!["<< /Type /Catalog /Pages 2 0 R >>".into()];
     let kids: Vec<String> = (0..n).map(|i| format!("{} 0 R", 4 + 2 * i)).collect();

@@ -450,6 +450,7 @@ impl PdfCraftApp {
 /// Strings the pages borrow, built once per pass from the app and the draft.
 struct Texts {
     auto_scale: String,
+    scale_help: String,
     scale_ids: Vec<(String, String)>,
     date_samples: Vec<String>,
     date_follow: String,
@@ -465,6 +466,7 @@ impl Texts {
         let native_pixels = ctx.native_pixels_per_point().unwrap_or(1.0);
         let system_text_scale = craft::ui::runtime::env::system_text_scale(ctx).unwrap_or(1.0);
         let auto_percent = ui_scale::percent(ui_scale::drawn(None, system_text_scale, native_pixels));
+        let native_percent = ui_scale::percent(ui_scale::drawn(None, 1.0, native_pixels));
         let sample = |f: &str| format!("{}   {f}", app.date_text(Some(f)).unwrap_or_default());
         let interface = i18n::current().picker_name(|text| picker_text_is_drawable(ctx, text));
         let bad = app.date_text(None).map(|today| pdfcraft_engine::dates::unwritable(&today)).unwrap_or_default();
@@ -480,6 +482,10 @@ impl Texts {
         };
         Self {
             auto_scale: i18n::fmt(tl!("Auto ({percent}%)"), &[("percent", &auto_percent.to_string())]),
+            scale_help: i18n::fmt(
+                tl!("This display's native interface size is {percent}%. Auto follows your system settings. Use page zoom to magnify the PDF."),
+                &[("percent", &native_percent.to_string())],
+            ),
             scale_ids: ui_scale::PRESETS.iter().map(|p| (p.to_string(), format!("{p}%"))).collect(),
             date_samples: DATE_FORMATS.iter().map(|f| sample(f)).collect(),
             date_follow: i18n::fmt(tl!("Same as interface ({language})"), &[("language", interface)]),
@@ -999,8 +1005,7 @@ impl Prefs<'_> {
         });
         let mut rows = vec![
             RowSpec::new("general.language", tl!("Interface language"), RowKind::choice(language, languages)),
-            RowSpec::new("general.scale", tl!("Interface size"), RowKind::choice(scale, scales))
-                .help(tl!("Auto follows the system's text size. Pages always render at the display's full resolution.")),
+            RowSpec::new("general.scale", tl!("Interface size"), RowKind::choice(scale, scales)).help(&t.scale_help),
             choice_row("general.tools_side", tl!("Tools panel side"), d.tools_right, &side_table()),
             choice_row("general.rail_side", tl!("Navigation rail side"), d.rail_right, &side_table()),
             choice_row("general.rail_controls", tl!("Page navigation controls"), d.controls_top, &controls_table()),
