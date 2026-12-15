@@ -1,5 +1,7 @@
 //! Persistent message editor at the bottom of the reading assistant.
-use egui::{Align, Button, Color32, Frame, Label, Layout, Margin, RichText, Stroke, Ui, vec2};
+use craft::ui::runtime::env::Env;
+use craft::ui::style::rgba_color;
+use egui::{Align, Button, Frame, Label, Layout, Margin, RichText, Stroke, Ui, vec2};
 
 use super::{Conversation, DocId, Service, Source, question_field};
 
@@ -22,16 +24,22 @@ impl Composer<'_> {
 
     fn body(&self, ui: &mut Ui, chat: &mut Conversation, focus: &mut bool) -> bool {
         ui.set_width(ui.available_width());
-        let muted = ui.visuals().text_color().lerp_to_gamma(ui.visuals().panel_fill, 0.22);
+        let env = Env::of(ui);
+        let colors = &env.tokens.color;
+        let muted = rgba_color(colors.text.muted);
         let scope = self.source.label();
         ui.add(Label::new(RichText::new(&scope).size(12.0).color(muted)).truncate()).on_hover_text(scope);
         if let Some(note) = self.note {
             ui.add(Label::new(RichText::new(note).size(12.0)).wrap());
         }
         ui.add_space(2.0);
-        let edge = ui.visuals().text_color().lerp_to_gamma(ui.visuals().panel_fill, 0.70);
-        let mut card =
-            Frame::new().fill(ui.visuals().panel_fill).stroke((1.0, edge)).corner_radius(13).inner_margin(Margin::symmetric(7, 6)).begin(ui);
+        let edge = rgba_color(colors.line.control_edge);
+        let mut card = Frame::new()
+            .fill(rgba_color(colors.surface.sunken))
+            .stroke((1.0, edge))
+            .corner_radius(13)
+            .inner_margin(Margin::symmetric(7, 6))
+            .begin(ui);
         let editor = &mut card.content_ui;
         editor.set_width(editor.available_width());
         let edit = question_field(editor, &mut chat.draft, self.doc, self.service, self.epoch, focus);
@@ -50,7 +58,7 @@ impl Composer<'_> {
             })
             .inner;
         if edit.focused {
-            card.frame.stroke.color = ui.visuals().hyperlink_color;
+            card.frame.stroke.color = rgba_color(colors.line.focus);
         }
         card.end(ui);
         if self.service == Service::Compatible
@@ -79,11 +87,13 @@ impl Composer<'_> {
 
 /// Keep the send control square even when the platform gives text buttons a larger intrinsic width.
 fn send_button(ui: &mut Ui, ready: bool) -> bool {
-    let fill = if ready { ui.visuals().hyperlink_color } else { ui.visuals().widgets.inactive.bg_fill };
+    let env = Env::of(ui);
+    let colors = &env.tokens.color;
+    let fill = rgba_color(if ready { colors.accent.strong } else { colors.state.disabled_fill });
     let button = Button::new(()).min_size(vec2(30.0, 30.0)).fill(fill).stroke(Stroke::NONE).corner_radius(15);
     let response = ui.add_enabled(ready, button).accessible_name(tl!("Send"));
     let center = response.rect.center();
-    let color = if ready { if fill.intensity() > 0.62 { Color32::BLACK } else { Color32::WHITE } } else { ui.visuals().weak_text_color() };
+    let color = rgba_color(if ready { colors.text.on_strong } else { colors.text.disabled });
     let stroke = Stroke::new(1.8, color);
     let tip = center - vec2(0.0, 5.5);
     ui.painter().line_segment([center + vec2(0.0, 5.5), tip], stroke);
