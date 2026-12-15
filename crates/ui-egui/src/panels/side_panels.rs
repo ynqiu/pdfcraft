@@ -1663,17 +1663,17 @@ mod tests {
                 assert_eq!(h.get_by_role_and_label(Role::Button, "Select").rect().center().y, toolbar_y);
                 assert_eq!(open_side(&h.state().dock), inspector);
             }
-            h.get_by_label("Hide annotation settings").click();
+            h.get_by_role_and_label(Role::Button, "Hide annotation settings").click();
             h.run_steps(4);
             assert_eq!(h.state().views[0].viewport_rect(), page);
             assert!(h.query_by_label("Font size").is_none());
-            h.get_by_label("Show annotation settings").click();
+            h.get_by_role_and_label(Role::Button, "Show annotation settings").click();
             h.run_steps(4);
             assert!(h.get_by_label("Font size").rect().left() >= h.state().views[0].viewport_rect().right());
             h.get_by_role_and_label(Role::Button, "Select").click();
             h.run_steps(4);
             assert_eq!(h.state().views[0].viewport_rect(), page, "Select gives the page the space back");
-            assert!(h.query_by_label("Hide annotation settings").is_none());
+            assert!(h.query_by_role_and_label(Role::Button, "Hide annotation settings").is_none());
             assert_eq!(open_side(&h.state().dock), inspector);
         }
     }
