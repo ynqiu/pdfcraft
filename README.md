@@ -18,11 +18,11 @@
 
 Apple 芯片（M 系列）的 Mac 可以直接[下载 PdfCraft AI 安装包](https://github.com/ynqiu/pdfcraft/raw/refs/heads/codex/downloads-macos/PdfCraft-AI-macOS-arm64.dmg)。打开 DMG，将 **PdfCraft AI** 拖入「应用程序」即可安装。[安装说明与校验文件](https://github.com/ynqiu/pdfcraft/tree/codex/downloads-macos)
 
-这个分支基于 [storytold/pdfcraft](https://github.com/storytold/pdfcraft)，沿用它的 PDF 阅读、编辑和保存功能。打开 PDF 后，按 **⌥⌘I** 打开右侧阅读助手。直接提问使用当前页，先选中本页的一段文字再提问则使用选区。按 **Return** 发送，**Shift+Return** 换行。回答下方的页码可以带你回到提问的位置。
+这个分支基于 [storytold/pdfcraft](https://github.com/storytold/pdfcraft)，沿用它的 PDF 阅读、编辑和保存功能。打开 PDF 后，按 **⌥⌘I** 打开右侧阅读助手。输入框左下角默认勾选「全文」，会按页码把整份 PDF 的可提取文字发给所选模型。取消勾选即可询问当前页，也可以先选中文字，只讨论选区。扫描页可先做 OCR，或取消「全文」后附上当前页图像。按 **Return** 发送，**Shift+Return** 换行。单页回答下方的页码可以带你回到提问的位置。
 
 点提问框右下角、发送按钮旁的模型名，可以在「Ollama」「OpenAI 兼容服务」和「本机助手」三组之间切换。草稿和已粘贴的截图随选择带到新模型。更改服务地址、密钥或手填模型 ID，请点「模型设置」。
 
-输入 `/` 可以选择阅读命令。`/summarize` 概括本页或选区，`/explain` 解释术语，`/review` 给出英文投稿前预审意见。`/search quantum circuit synthesis` 会把命令后的关键词提交给 Crossref，返回最多五篇论文的题名、作者、年份和 DOI 链接。可在同一对话中继续讨论结果。
+输入 `/` 可以选择阅读命令。`/summarize` 按所选范围概括全文、当前页或选区，`/explain` 解释术语，`/review` 给出英文投稿前预审意见。`/search quantum circuit synthesis` 会把命令后的关键词提交给 Crossref，返回最多五篇论文的题名、作者、年份和 DOI 链接。可在同一对话中继续讨论结果。
 
 把截图复制到剪贴板后，在提问框按 **⌘V**。预览旁的 **×** 可以移除截图。一次提问最多附上四张截图，可配上问题一起发送，也可直接请模型解释截图。接收图片需要支持视觉输入的模型。
 

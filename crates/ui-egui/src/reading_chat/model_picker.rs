@@ -35,21 +35,28 @@ pub(super) struct Draft {
     text: String,
     images: Vec<PastedImage>,
     page_image: bool,
+    page_only: bool,
 }
 
 impl Draft {
-    pub(super) fn for_retry(text: String, images: Vec<PastedImage>, page_image: bool) -> Self {
-        Self { text, images, page_image }
+    pub(super) fn for_retry(text: String, images: Vec<PastedImage>, page_image: bool, page_only: bool) -> Self {
+        Self { text, images, page_image, page_only }
     }
 
     fn take(chat: &mut Conversation) -> Self {
-        Self { text: std::mem::take(&mut chat.draft), images: std::mem::take(&mut chat.images), page_image: std::mem::take(&mut chat.include_image) }
+        Self {
+            text: std::mem::take(&mut chat.draft),
+            images: std::mem::take(&mut chat.images),
+            page_image: std::mem::take(&mut chat.include_image),
+            page_only: chat.page_only,
+        }
     }
 
     fn put(self, chat: &mut Conversation) {
         chat.draft = self.text;
         chat.images = self.images;
         chat.include_image = self.page_image;
+        chat.page_only = self.page_only;
     }
 }
 
@@ -235,15 +242,18 @@ impl ReadingChat {
             return;
         }
         let source = self.conversations.entry((id, self.service)).or_default();
+        let page_only = source.page_only;
         let active = source.has_draft().then(|| Draft::take(source));
         source.resume_saved_draft();
+        let target = self.conversations.entry((id, destination)).or_default();
         if let Some(active) = active {
-            let target = self.conversations.entry((id, destination)).or_default();
             if target.has_draft() {
                 let previous = Draft::take(target);
                 target.saved_drafts.push(previous);
             }
             active.put(target);
+        } else if !target.has_draft() {
+            target.page_only = page_only;
         }
         self.service = destination;
         self.focus_requested = true;
@@ -336,6 +346,7 @@ mod tests {
         }
         let origin = reading.conversations.get_mut(&(id, Service::Local)).unwrap();
         origin.include_image = true;
+        origin.page_only = true;
         origin.error = Some("local conversation".into());
         let ctx = egui::Context::default();
         origin.images.push(PastedImage {
@@ -351,12 +362,12 @@ mod tests {
         assert_eq!(reading.conversations[&(id, Service::Local)].error.as_deref(), Some("local conversation"));
         let cli = reading.conversations.get_mut(&(id, Service::Codex)).unwrap();
         assert_eq!(cli.draft, "live");
-        assert!(cli.include_image);
+        assert!(cli.include_image && cli.page_only);
         assert_eq!(cli.images[0].png.as_ref(), b"one synthetic payload");
         assert_eq!(cli.error, None);
         let _submitted = Draft::take(cli);
         cli.resume_saved_draft();
         assert_eq!(cli.draft, "CLI draft");
-        assert!(!cli.include_image && cli.images.is_empty());
+        assert!(!cli.include_image && !cli.page_only && cli.images.is_empty());
     }
 }

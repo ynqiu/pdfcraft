@@ -548,7 +548,7 @@ impl PdfCraftApp {
                         _ => None,
                     };
                     if let Some(prompt) = prompt {
-                        self.reading_chat.draft_for(doc, prompt);
+                        self.reading_chat.draft_for_page(doc, prompt);
                     }
                     self.all_tools_full = false;
                     self.views[index].organize = false;

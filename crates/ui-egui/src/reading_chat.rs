@@ -1,8 +1,9 @@
-//! Ask a model about the page being read. Each submitted turn keeps its original source.
+//! Ask a model about a PDF, a page or a passage. Each turn keeps its original source.
 pub(crate) mod archive;
 mod compatible;
 mod composer_ui;
 mod connection;
+mod document_text;
 mod harness;
 mod image_paste;
 mod markdown;
@@ -102,8 +103,10 @@ impl ReadingChat {
         self.focus_requested = true;
     }
 
-    pub(crate) fn draft_for(&mut self, id: DocId, prompt: &str) {
-        self.conversations.entry((id, self.service)).or_default().draft = prompt.to_owned();
+    pub(crate) fn draft_for_page(&mut self, id: DocId, prompt: &str) {
+        let chat = self.conversations.entry((id, self.service)).or_default();
+        chat.page_only = true;
+        chat.draft = prompt.to_owned();
     }
 
     pub(crate) fn forget(&mut self, id: DocId) {
@@ -335,6 +338,7 @@ impl Models {
 #[derive(Default)]
 struct Conversation {
     draft: String,
+    page_only: bool,
     saved_drafts: Vec<model_picker::Draft>,
     include_image: bool,
     images: Vec<PastedImage>,
@@ -369,6 +373,7 @@ struct Turn {
 #[derive(Clone)]
 struct Source {
     page: usize,
+    document: bool,
     label: String,
     generation: u64,
     selection: Option<TextSelection>,
@@ -379,11 +384,24 @@ struct Source {
 }
 
 impl Source {
+    fn scope(&self) -> slash::Scope {
+        if self.document {
+            slash::Scope::Document
+        } else if self.has_selection() {
+            slash::Scope::Selection
+        } else {
+            slash::Scope::Page
+        }
+    }
+
     fn has_selection(&self) -> bool {
         self.archived_selection || self.selection.is_some()
     }
 
     fn label(&self) -> String {
+        if self.document {
+            return tl!("Full document").to_owned();
+        }
         let page = crate::i18n::fmt(tl!("Page {label}"), &[("label", &self.label)]);
         let scope = match (self.has_selection(), self.image) {
             (true, true) => tl!("Selection and page image"),
@@ -429,7 +447,12 @@ impl Conversation {
                 let status = match &result {
                     Ok(_) => tl!("Answer ready").to_owned(),
                     Err(message) => {
-                        self.saved_drafts.push(model_picker::Draft::for_retry(turn.question.clone(), sent_images, turn.source.image));
+                        self.saved_drafts.push(model_picker::Draft::for_retry(
+                            turn.question.clone(),
+                            sent_images,
+                            turn.source.image,
+                            !turn.source.document,
+                        ));
                         message.clone()
                     }
                 };
@@ -456,7 +479,7 @@ impl Conversation {
             "The reader can search Crossref with /search followed by keywords. When asked to look up literature, ",
             "suggest a concrete /search query unless relevant search results are already in this conversation. ",
             "Use the returned records for bibliographic details and distinguish them from findings in the full paper. ",
-            "Each question identifies its source page. Older turns may discuss other pages."
+            "Each question identifies its scope. Refer to the supplied PDF page numbers when supporting claims across pages."
         ))];
         let previous: Vec<_> = self
             .chronological()
@@ -476,8 +499,8 @@ impl Conversation {
                     .push(Message::assistant(format!("Crossref bibliographic records (titles, authors and links only):\n{}", limited(answer, 8000))));
                 continue;
             }
-            let question = slash::history_prompt(&turn.question, turn.source.has_selection());
-            messages.push(Message::user(format!("Page {}. {question}", turn.source.label)));
+            let question = slash::history_prompt(&turn.question, turn.source.scope());
+            messages.push(Message::user(format!("{}. {question}", turn.source.label())));
             messages.push(Message::assistant(limited(answer, 1600)));
         }
         messages
@@ -485,15 +508,17 @@ impl Conversation {
 }
 
 enum Evidence {
+    Document(pdfcraft_engine::export::ExportSource),
     Page(Arc<pdfcraft_render::PageText>),
     Selection(String),
     Image,
 }
 
 impl Evidence {
-    fn excerpt(&self) -> String {
-        match self {
-            Self::Selection(text) => limited(text, MAX_PAGE_CHARS),
+    fn excerpt(self) -> Reply<document_text::DocumentText> {
+        let text = match self {
+            Self::Document(source) => return document_text::extract(source),
+            Self::Selection(text) => limited(&text, MAX_PAGE_CHARS),
             Self::Page(page) => {
                 let mut text = limited(&page.text_of(0..page.glyphs.len().min(MAX_PAGE_CHARS)), MAX_PAGE_CHARS);
                 if (page.truncated || page.glyphs.len() > MAX_PAGE_CHARS) && !text.ends_with("[Excerpt truncated]") {
@@ -502,7 +527,8 @@ impl Evidence {
                 text
             }
             Self::Image => String::new(),
-        }
+        };
+        Ok(document_text::DocumentText { text, notice: None })
     }
 }
 
@@ -604,12 +630,13 @@ pub(crate) fn composer(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let service = app.reading_chat.service;
     let model_label = app.reading_chat.picker_label().to_owned();
     let chat = app.reading_chat.conversations.entry((id, service)).or_default();
-    let image = needs_image || chat.include_image;
+    let image = chat.page_only && (needs_image || chat.include_image);
     let source = Source {
         page,
+        document: !chat.page_only,
         label: info.label.clone(),
         generation,
-        selection,
+        selection: selection.filter(|_| chat.page_only),
         archived_selection: false,
         passage_start: None,
         page_text: layer.is_some_and(|text| !text.is_empty()),
@@ -619,6 +646,8 @@ pub(crate) fn composer(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let restoring = app.reading_chat.archives.get(&id).is_some_and(archive::OpenArchive::loading);
     let note = if restoring {
         Some(tl!("Restoring conversation…"))
+    } else if !chat.page_only {
+        None
     } else if needs_image {
         Some(tl!("This page requires a vision model or an OCR text layer."))
     } else if selection.is_none() && layer.is_some_and(|p| p.truncated || p.glyphs.len() > MAX_PAGE_CHARS) {
@@ -643,13 +672,19 @@ pub(crate) fn composer(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let panel_width = ui.available_width();
     let (send, model_button) = editor.show(ui, chat, &mut app.reading_chat.focus_requested, &model_label);
     if send {
+        let selection = selection.filter(|_| chat.page_only);
         let passage_start = selection.and_then(|_| {
             let quads = view.selection_quads_on(&doc.info, page)?;
             let first = quads.first()?;
             Some([first[0] as f32, first[1] as f32])
         });
-        let source = Source { image: needs_image || chat.include_image, passage_start, ..source };
-        let evidence = if selection.is_some() {
+        let source =
+            Source { document: !chat.page_only, selection, image: chat.page_only && (needs_image || chat.include_image), passage_start, ..source };
+        let evidence = if slash::search_query(&chat.draft).is_some() {
+            Evidence::Image // Literature searches use keywords only.
+        } else if source.document {
+            Evidence::Document(doc.export_source())
+        } else if selection.is_some() {
             Evidence::Selection(view.selected_text().unwrap_or_default())
         } else {
             layer.cloned().map_or(Evidence::Image, Evidence::Page)
@@ -769,9 +804,10 @@ fn submit(app: &mut PdfCraftApp, ctx: &egui::Context, id: DocId, source: Source,
     let chat = app.reading_chat.conversations.entry(key).or_default();
     chat.set_cli_provider(app.reading_chat.harnesses.get(key.1).and_then(harness::Client::provider_id));
     let mut messages = chat.history(source.generation);
-    let page_number = source.page + 1;
-    let reference = source.label();
-    let reader_question = slash::prompt(&question, source.selection.is_some()).into_owned();
+    let document = source.document;
+    let reference =
+        if document { "Full document (page numbers below)".to_owned() } else { format!("{} (PDF page {})", source.label(), source.page + 1) };
+    let reader_question = slash::prompt(&question, source.scope()).into_owned();
     let created_ms = chrono::Utc::now().timestamp_millis();
     let record =
         app.reading_chat.archives.get(&id).map(|archive| archive.record(&question, &source, app.reading_chat.service, created_ms)).transpose();
@@ -782,11 +818,11 @@ fn submit(app: &mut PdfCraftApp, ctx: &egui::Context, id: DocId, source: Source,
             let answer = if let Some(query) = search {
                 paper_search::search(&query)
             } else {
-                let excerpt = evidence.excerpt();
-                if excerpt.trim().is_empty() && job.is_none() && screenshots.is_empty() {
+                let excerpt = evidence.excerpt()?;
+                if excerpt.text.trim().is_empty() && job.is_none() && screenshots.is_empty() {
                     return Err(tl!("No readable text. Include the page image or run OCR.").into());
                 }
-                let mut question = format!("Source: {reference} (PDF page {page_number}).\nQuoted PDF content:\n{excerpt}");
+                let mut question = format!("Source: {reference}.\nQuoted PDF content:\n{}", excerpt.text);
                 if !screenshots.is_empty() {
                     if job.is_some() {
                         question.push_str("\nThe first image is the PDF page.");
@@ -797,11 +833,15 @@ fn submit(app: &mut PdfCraftApp, ctx: &egui::Context, id: DocId, source: Source,
                 messages.push(Message::user(question));
                 let png = job.map(|render| render()).transpose()?;
                 let images: Vec<&[u8]> = png.as_deref().into_iter().chain(screenshots.iter().map(AsRef::as_ref)).collect();
-                match (harness, remote) {
+                let answer = match (harness, remote) {
                     (Some(request), _) => request?.chat(&messages, &images),
                     (_, Some(connection)) => connection.chat(&messages, &images),
-                    (None, None) => ollama::chat(&model, &messages, &images),
-                }
+                    (None, None) => ollama::chat(&model, &messages, &images, document),
+                }?;
+                Ok(match excerpt.notice {
+                    Some(notice) => format!("{notice}\n\n{answer}"),
+                    None => answer,
+                })
             }?;
             // Commit a completed answer before delivery; closing the sidebar or tab drops only the receiver.
             if !matches!(record, Ok(None)) {
@@ -835,6 +875,7 @@ mod tests {
             context_allowed: true,
             source: Source {
                 page,
+                document: false,
                 label: (page + 1).to_string(),
                 generation,
                 selection: None,
@@ -1149,7 +1190,7 @@ mod tests {
 
         for service in [Service::Compatible, Service::Codex, Service::ClaudeCode, Service::OpenCode] {
             chat.service = service;
-            chat.draft_for(doc, "A new question");
+            chat.draft_for_page(doc, "A new question");
             let remote = &chat.conversations[&(doc, service)];
             assert!(!serde_json::to_string(&remote.history(0)).unwrap().contains("discussed locally"));
             assert_eq!(remote.draft, "A new question");
@@ -1167,7 +1208,7 @@ mod tests {
         conversation.turns.push(sent(3, 5));
         conversation.pending = Some(rx);
 
-        chat.draft_for(second.0, "Explain this passage");
+        chat.draft_for_page(second.0, "Explain this passage");
         tx.send(Ok("September".into())).unwrap();
         let ctx = egui::Context::default();
         chat.conversations.get_mut(&second).unwrap().update(&ctx);

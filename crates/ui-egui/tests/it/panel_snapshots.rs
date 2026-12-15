@@ -99,9 +99,52 @@ fn panel<'h>(h: &'h Harness<'static, PdfCraftApp>, label: &'static str) -> Node<
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn reading_assistant_configuration_snapshot() {
+    // The settings list includes each installed assistant. Give this snapshot a fixed set
+    // without changing PATH for the other integration tests running in this process.
+    const FIXTURE: &str = "PDFCRAFT_TEST_READING_SNAPSHOT";
+    if std::env::var_os(FIXTURE).is_none() {
+        let bin = tempfile::tempdir().unwrap();
+        for name in ["codex", "claude", "opencode"] {
+            let path = bin.path().join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+            std::fs::write(&path, []).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+            }
+        }
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env(FIXTURE, "1")
+            .env("PATH", bin.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
     let (h, name) = open(RightPanel::ReadingChat);
     assert_eq!(support::right(h.state()), Some(RightPanel::ReadingChat));
     check(&h, name, "Reading assistant").unwrap_or_else(|difference| panic!("{difference}"));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn reading_assistant_scope_switches_between_document_and_page_from_the_keyboard() {
+    let mut h = harness("reading_chat");
+    let checkbox = |h: &Harness<'static, PdfCraftApp>| h.get_by_role_and_label(Role::CheckBox, "Full document").accesskit_node().toggled();
+    assert_eq!(checkbox(&h), Some(Toggled::True));
+    assert!(h.query_by_role_and_label(Role::Button, "Attach image").is_none());
+    h.get_by_role_and_label(Role::CheckBox, "Full document").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Space);
+    h.run_steps(3);
+    assert_eq!(checkbox(&h), Some(Toggled::False));
+    assert!(h.query_by_role_and_label(Role::Button, "Attach image").is_some());
+    assert!(h.query_by(|n| n.role() == Role::Label && n.value().as_deref() == Some("Page 1 · Page text")).is_some());
+    h.key_press(egui::Key::Space);
+    h.run_steps(3);
+    assert_eq!(checkbox(&h), Some(Toggled::True));
+    assert!(h.query_by_role_and_label(Role::Button, "Attach image").is_none());
 }
 
 /// One line per node that says something: layout containers are skipped (their children move up a

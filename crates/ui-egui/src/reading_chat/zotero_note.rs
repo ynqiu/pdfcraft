@@ -15,6 +15,8 @@ struct Position {
     created_ms: i64,
     page: usize,
     label: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    document: bool,
     selected: bool,
     page_text: bool,
     image: bool,
@@ -31,6 +33,7 @@ pub(super) fn encode(turn: &ArchivedTurn, attachment: &str) -> Result<String, St
         created_ms: turn.created_ms,
         page: turn.page,
         label: turn.label.clone(),
+        document: turn.document,
         selected: turn.selected,
         page_text: turn.page_text,
         image: turn.image,
@@ -39,12 +42,12 @@ pub(super) fn encode(turn: &ArchivedTurn, attachment: &str) -> Result<String, St
         passage_start: turn.passage_start,
     };
     let metadata = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&metadata).map_err(|_| invalid_note())?);
-    let page_label = crate::i18n::fmt(tl!("Page {label}"), &[("label", &turn.label)]);
+    let scope = if turn.document { tl!("Full document").to_owned() } else { crate::i18n::fmt(tl!("Page {label}"), &[("label", &turn.label)]) };
     Ok(format!(
         "<div><blockquote><p>{}</p></blockquote><p>{}</p><p><a href=\"zotero://open-pdf/library/items/{attachment}?page={page}{MARKER}{metadata}\">PdfCraft AI · {}</a></p></div>",
         escaped(&turn.question)?,
         escaped(&turn.answer)?,
-        escaped(&page_label)?
+        escaped(&scope)?
     ))
 }
 
@@ -117,6 +120,7 @@ pub(super) fn decode(note: &Note, attachment: &str) -> Result<Option<ArchivedTur
         answer,
         page: at.page,
         label: at.label,
+        document: at.document,
         selected: at.selected,
         page_text: at.page_text,
         image: at.image,

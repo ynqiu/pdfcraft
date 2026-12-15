@@ -1,4 +1,6 @@
 //! Persistent message editor at the bottom of the reading assistant.
+use craft::ui::choice::Checkbox;
+use craft::ui::contract::{Bind, Props as _, Show as _};
 use craft::ui::runtime::env::Env;
 use craft::ui::style::rgba_color;
 use egui::{Align, Button, Frame, Label, Layout, Margin, RichText, Stroke, Ui, vec2};
@@ -29,15 +31,22 @@ impl Composer<'_> {
         let colors = &env.tokens.color;
         let muted = rgba_color(colors.text.muted);
         let searching = slash::search_query(&chat.draft).is_some();
-        let scope = if searching { tl!("Search papers on Crossref").to_owned() } else { self.source.label() };
-        ui.add(Label::new(RichText::new(&scope).size(12.0).color(muted)).truncate()).on_hover_text(scope);
+        if searching {
+            ui.add(Label::new(RichText::new(tl!("Search papers on Crossref")).size(12.0).color(muted)).truncate());
+        } else if chat.page_only {
+            ui.horizontal(|ui| {
+                self.attachment(ui, chat);
+                let scope = self.source.label();
+                ui.add(Label::new(RichText::new(&scope).size(12.0).color(muted)).truncate()).on_hover_text(scope);
+            });
+        }
         if !searching && let Some(note) = self.note {
             ui.add(Label::new(RichText::new(note).size(12.0)).wrap());
         }
         // Keep the command list next to the field and out of the empty transcript.
         let mut completion = None;
         for (name, cmd) in slash::completions(&chat.draft) {
-            let label = format!("{name}   {}", cmd.description(self.source.selection.is_some()));
+            let label = format!("{name}   {}", cmd.description(self.source.scope()));
             if ui.add(Button::new(label).frame_when_inactive(false).wrap()).clicked() {
                 completion = Some(name);
             }
@@ -94,13 +103,23 @@ impl Composer<'_> {
         let submit = editor
             .horizontal(|ui| {
                 let search = slash::search_query(&chat.draft);
+                if search.is_none() {
+                    let scope = Checkbox::new(Bind::given(!chat.page_only))
+                        .label(tl!("Full document"))
+                        .tooltip(tl!("Clear to use the current page or the selected text."))
+                        .show(ui);
+                    if !ui.is_sizing_pass()
+                        && let Some(&full_document) = scope.events.landed()
+                    {
+                        chat.page_only = !full_document;
+                    }
+                }
                 let can_answer = match search {
                     Some(query) => !query.is_empty() && chat.images.is_empty(),
-                    None => self.configured && (self.has_layer || self.forced_image || chat.include_image || !chat.images.is_empty()),
+                    None => {
+                        self.configured && (!chat.page_only || self.has_layer || self.forced_image || chat.include_image || !chat.images.is_empty())
+                    }
                 };
-                if search.is_none() {
-                    self.attachment(ui, chat);
-                }
                 let ready = slash::completions(&chat.draft).next().is_none()
                     && !self.restoring
                     && can_answer

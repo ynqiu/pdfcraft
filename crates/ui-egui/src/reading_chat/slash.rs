@@ -2,6 +2,13 @@
 use std::borrow::Cow;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Scope {
+    Document,
+    Page,
+    Selection,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Command {
     Summarize,
     Explain,
@@ -21,14 +28,17 @@ impl Command {
         }
     }
 
-    pub(super) fn description(self, selection: bool) -> &'static str {
-        match (self, selection) {
-            (Self::Summarize, true) => tl!("Summarize selection"),
-            (Self::Summarize, false) => tl!("Summarize page"),
-            (Self::Explain, true) => tl!("Explain selected text"),
-            (Self::Explain, false) => tl!("Explain terms"),
-            (Self::Review, true) => tl!("Pre-submission review of selection in English"),
-            (Self::Review, false) => tl!("Pre-submission review of this page in English"),
+    pub(super) fn description(self, scope: Scope) -> &'static str {
+        match (self, scope) {
+            (Self::Summarize, Scope::Document) => tl!("Summarize document"),
+            (Self::Summarize, Scope::Selection) => tl!("Summarize selection"),
+            (Self::Summarize, Scope::Page) => tl!("Summarize page"),
+            (Self::Explain, Scope::Document) => tl!("Explain terms in document"),
+            (Self::Explain, Scope::Selection) => tl!("Explain selected text"),
+            (Self::Explain, Scope::Page) => tl!("Explain terms"),
+            (Self::Review, Scope::Document) => tl!("Pre-submission review of document in English"),
+            (Self::Review, Scope::Selection) => tl!("Pre-submission review of selection in English"),
+            (Self::Review, Scope::Page) => tl!("Pre-submission review of this page in English"),
             (Self::Search, _) => tl!("Search papers on Crossref"),
         }
     }
@@ -62,8 +72,8 @@ pub(super) fn completions(draft: &str) -> impl Iterator<Item = (&'static str, Co
 }
 
 /// Quote the skill with the current request only. Past turns keep the reader's focus without repeating the rubric.
-pub(super) fn prompt(draft: &str, selection: bool) -> Cow<'_, str> {
-    let request = history_prompt(draft, selection);
+pub(super) fn prompt(draft: &str, scope: Scope) -> Cow<'_, str> {
+    let request = history_prompt(draft, scope);
     if matches!(parse(draft), Some((Command::Review, _))) {
         let skill = include_str!("../../../../.agents/skills/paper-review/SKILL.md");
         let body = skill.split_once("\n---\n").or_else(|| skill.split_once("\r\n---\r\n")).map_or(skill, |(_, body)| body).trim();
@@ -73,19 +83,25 @@ pub(super) fn prompt(draft: &str, selection: bool) -> Cow<'_, str> {
     }
 }
 
-pub(super) fn history_prompt(draft: &str, selection: bool) -> Cow<'_, str> {
+pub(super) fn history_prompt(draft: &str, scope: Scope) -> Cow<'_, str> {
     let Some((command, rest)) = parse(draft) else { return Cow::Borrowed(draft) };
-    let instruction = match (command, selection, rest.is_empty()) {
-        (Command::Summarize, true, _) => tl!("Summarize the main points of the selected passage."),
-        (Command::Summarize, false, _) => tl!("Summarize the main points of this page."),
-        (Command::Explain, true, true) => tl!("Explain the selected passage."),
-        (Command::Explain, false, true) => tl!("Explain the key terms on this page."),
-        (Command::Explain, true, false) => tl!("Use the selected passage to explain the following."),
-        (Command::Explain, false, false) => tl!("Use this page to explain the following."),
-        (Command::Review, true, _) => {
+    let instruction = match (command, scope, rest.is_empty()) {
+        (Command::Summarize, Scope::Document, _) => tl!("Summarize the main points across the supplied pages of this document."),
+        (Command::Summarize, Scope::Selection, _) => tl!("Summarize the main points of the selected passage."),
+        (Command::Summarize, Scope::Page, _) => tl!("Summarize the main points of this page."),
+        (Command::Explain, Scope::Document, true) => tl!("Explain the key terms across the supplied pages of this document."),
+        (Command::Explain, Scope::Selection, true) => tl!("Explain the selected passage."),
+        (Command::Explain, Scope::Page, true) => tl!("Explain the key terms on this page."),
+        (Command::Explain, Scope::Document, false) => tl!("Use the supplied pages of this document to explain the following."),
+        (Command::Explain, Scope::Selection, false) => tl!("Use the selected passage to explain the following."),
+        (Command::Explain, Scope::Page, false) => tl!("Use this page to explain the following."),
+        (Command::Review, Scope::Document, _) => {
+            "Review this manuscript for the authors before submission. Write in English. Compare the main claims with the methods and results across the supplied pages. Identify the design worth keeping. For the main gap, quote a defensible revision and name the evidence still needed. Treat unreadable or omitted material as unknown."
+        }
+        (Command::Review, Scope::Selection, _) => {
             "Give the authors pre-submission feedback in English on the selected passage only. Identify the design worth keeping. For the main gap, quote a defensible revision and name the evidence still needed."
         }
-        (Command::Review, false, _) => {
+        (Command::Review, Scope::Page, _) => {
             "Give the authors pre-submission feedback in English using only the supplied evidence from the current page. Identify the design worth keeping. For the main gap, quote a defensible revision and name the evidence still needed."
         }
         (Command::Search, _, _) => return Cow::Borrowed(draft),
@@ -107,11 +123,14 @@ mod tests {
     fn commands_expand_only_at_a_token_boundary_and_keep_the_readers_arguments() {
         for text in ["compare /summarize and /explain", "/explain/section", "/summarizer", "/"] {
             assert!(!is_command(text));
-            assert_eq!(prompt(text, false), text);
+            assert_eq!(prompt(text, Scope::Page), text);
         }
-        assert_eq!(prompt("/EXPLAIN　量子\n纠缠", true), format!("{}\n量子\n纠缠", tl!("Use the selected passage to explain the following.")));
-        assert_eq!(prompt("/explain", false), tl!("Explain the key terms on this page."));
-        assert_ne!(prompt("/summarize", true), prompt("/summarize", false));
+        assert_eq!(
+            prompt("/EXPLAIN　量子\n纠缠", Scope::Selection),
+            format!("{}\n量子\n纠缠", tl!("Use the selected passage to explain the following."))
+        );
+        assert_eq!(prompt("/explain", Scope::Page), tl!("Explain the key terms on this page."));
+        assert_ne!(prompt("/summarize", Scope::Selection), prompt("/summarize", Scope::Page));
         assert_eq!(completions("/").count(), Command::ALL.len());
         assert_eq!(completions("/SuM").collect::<Vec<_>>(), [("/summarize", Command::Summarize)]);
         assert_eq!(completions("/explain").count(), 0);
@@ -122,14 +141,28 @@ mod tests {
     fn review_alias_completes_and_keeps_the_excerpt_scope_and_focus_across_turns() {
         assert_eq!(completions("/审").collect::<Vec<_>>(), [("/审稿", Command::Review)]);
         assert!(completions("/审稿").next().is_none());
-        assert_eq!(prompt("/审稿意见", false), "/审稿意见");
-        let request = prompt("/审稿　实验对照", true);
-        assert_eq!(request, prompt("/REVIEW 实验对照", true));
-        let previous = history_prompt("/审稿　实验对照", true);
+        assert_eq!(prompt("/审稿意见", Scope::Page), "/审稿意见");
+        let request = prompt("/审稿　实验对照", Scope::Selection);
+        assert_eq!(request, prompt("/REVIEW 实验对照", Scope::Selection));
+        let previous = history_prompt("/审稿　实验对照", Scope::Selection);
         assert!(request.len() > previous.len() && request.ends_with(previous.as_ref()));
         assert!(previous.contains("selected passage") && previous.ends_with("实验对照"));
         assert!(!request.contains("\nname: paper-review"));
-        assert!(prompt("/review", false).contains("current page"));
+        assert!(prompt("/review", Scope::Page).contains("current page"));
+    }
+
+    #[test]
+    fn document_commands_keep_their_scope_and_focus_when_replayed() {
+        for draft in ["/summarize", "/explain", "/explain gradient", "/review gradient"] {
+            let whole = history_prompt(draft, Scope::Document);
+            assert_ne!(whole, history_prompt(draft, Scope::Page));
+            assert_ne!(whole, history_prompt(draft, Scope::Selection));
+            assert!(prompt(draft, Scope::Document).ends_with(whole.as_ref()));
+            if draft.ends_with("gradient") {
+                assert!(whole.ends_with("gradient"));
+            }
+        }
+        assert!(history_prompt("/review", Scope::Document).contains("supplied pages"));
     }
 
     #[test]

@@ -542,7 +542,7 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
             title: "Bring your own model (off by default)",
             items: &[
                 item("Summarize", "sparkles", "ai.summary", READING_ASSISTANT),
-                item("Ask about this page", "message-circle-reply", "ai.ask", READING_ASSISTANT),
+                item("Reading assistant", "message-circle-reply", "ai.ask", READING_ASSISTANT),
                 item("Translate", "languages", "ai.translate", READING_ASSISTANT),
             ],
         }],

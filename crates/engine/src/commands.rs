@@ -199,7 +199,7 @@ const HELP: Option<&str> = Some("Help");
 /// Every command, in menu order.
 pub const COMMANDS: &[CommandSpec] = &[
     #[cfg(not(target_arch = "wasm32"))]
-    c("ai.ask", "Ask about this page", None, None, Copying, "sparkles").on_mac(Some(Shortcut::cmd_alt("I"))),
+    c("ai.ask", "Reading assistant", None, None, Copying, "sparkles").on_mac(Some(Shortcut::cmd_alt("I"))),
     #[cfg(not(target_arch = "wasm32"))]
     c("ai.summary", "Summarize this page", None, None, Copying, "sparkles"),
     #[cfg(not(target_arch = "wasm32"))]

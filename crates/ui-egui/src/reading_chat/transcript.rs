@@ -63,7 +63,13 @@ fn exchange(ui: &mut Ui, turn: &Turn, generation: u64) -> Option<Source> {
     let search = super::slash::search_query(&turn.question).is_some();
     match &turn.result {
         None => {
-            let status = if search { tl!("Searching Crossref…") } else { tl!("Reading the page…") };
+            let status = if search {
+                tl!("Searching Crossref…")
+            } else if turn.source.document {
+                tl!("Reading the document…")
+            } else {
+                tl!("Reading the page…")
+            };
             ui.label(RichText::new(status).color(ui.visuals().weak_text_color()));
         }
         Some(Ok(answer)) => {
@@ -78,6 +84,8 @@ fn exchange(ui: &mut Ui, turn: &Turn, generation: u64) -> Option<Source> {
         let reference = turn.source.label();
         if search {
             ui.weak("Crossref");
+        } else if turn.source.generation == generation && turn.source.document {
+            ui.weak(reference);
         } else if turn.source.generation == generation {
             if ui.link(RichText::new(reference).font(egui::FontId::proportional(12.0))).clicked() {
                 jump = Some(turn.source.clone());
@@ -114,6 +122,7 @@ mod tests {
             page: 3,
             label: "iv".into(),
             generation: 1,
+            document: false,
             selection: None,
             archived_selection: false,
             passage_start: None,

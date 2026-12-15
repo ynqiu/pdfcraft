@@ -37,6 +37,8 @@ pub(crate) struct ArchivedTurn {
     pub(crate) answer: String,
     pub(crate) page: usize,
     pub(crate) label: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) document: bool,
     pub(crate) selected: bool,
     pub(crate) page_text: bool,
     pub(crate) image: bool,
@@ -74,6 +76,7 @@ impl ArchivedTurn {
             source: Source {
                 page: self.page,
                 label: self.label.clone(),
+                document: self.document,
                 generation: if same_page { generation } else { u64::MAX },
                 selection: None,
                 archived_selection: self.selected,
@@ -346,6 +349,7 @@ impl OpenArchive {
                 answer: String::new(),
                 page: source.page,
                 label: source.label.clone(),
+                document: source.document,
                 selected: source.has_selection(),
                 page_text: source.page_text,
                 image: source.image,
@@ -369,6 +373,7 @@ mod tests {
             answer: "第一点。\n\nSecond part.".into(),
             page: 1,
             label: "ii".into(),
+            document: false,
             selected: true,
             page_text: true,
             image: false,
@@ -430,5 +435,16 @@ mod tests {
         assert!(chat.history(4).iter().any(|m| m.content == local.answer));
         chat.restored[0] = local.restore(&revision, 4, 2, Service::Compatible);
         assert!(chat.history(4).iter().all(|m| m.content != local.answer));
+    }
+
+    #[test]
+    fn older_archives_keep_their_page_scope_when_document_reviews_are_restored() {
+        let page = exchange(true, b"paper");
+        let mut legacy = serde_json::to_value(&page).unwrap();
+        legacy.as_object_mut().unwrap().remove("document");
+        let legacy: ArchivedTurn = serde_json::from_value(legacy).unwrap();
+        let document = ArchivedTurn { document: true, selected: false, passage_start: None, ..page };
+        assert_eq!(legacy.restore(&legacy.revision, 4, 2, Service::Local).source.scope(), super::super::slash::Scope::Selection);
+        assert_eq!(document.restore(&document.revision, 4, 2, Service::Local).source.scope(), super::super::slash::Scope::Document);
     }
 }

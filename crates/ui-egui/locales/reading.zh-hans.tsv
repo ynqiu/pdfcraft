@@ -2,6 +2,12 @@
 	Local model	本地模型
 	Refresh models	刷新模型列表
 	Include page image	附上页面图像
+	Full document	全文
+	Clear to use the current page or the selected text.	取消勾选后，使用当前页或所选文字。
+	The document is too long to send in full. Turn off Full document to ask about a page or selection.	文档过长，无法一次发送全文。请取消勾选「全文」，询问当前页或所选文字。
+	No readable document text. Run OCR or turn off Full document to ask about a page image.	文档中没有可读取的文字。请运行 OCR，或取消勾选「全文」后使用当前页图像提问。
+	Text was missing or incomplete on {missing} of {total} PDF pages.	这份 PDF 共 {total} 页，其中 {missing} 页的文字缺失或不完整。
+	Increase the context length in Ollama, choose a model with a larger context, or turn off Full document to ask about one page.	请在 Ollama 中调大上下文长度、选择上下文更长的模型，或取消勾选「全文」后询问当前页。
 	Ask about the current page, or select a passage to discuss it.	可以询问当前页，也可以先选中一段原文再提问。
 	Start Ollama on this computer and install a chat model, then refresh the list.	请在本机启动 Ollama 并安装对话模型，然后刷新列表。
 	Selection and page image	所选文字和页面图像
@@ -14,6 +20,7 @@
 	Answer ready	回答已完成
 	Earlier document revision	修改前的版本
 	Reading the page…	正在阅读页面…
+	Reading the document…	正在阅读全文…
 	Loading page text…	正在读取文字…
 	No readable text. Include the page image or run OCR.	没有可读取的文字。请附上页面图像或运行 OCR。
 	The model worker stopped. Try again.	模型已停止响应，请重试。
@@ -80,6 +87,8 @@
 	Model settings	模型设置
 	Done	完成
 	Summarize page	概括本页
+	Summarize document	概括全文
+	Explain terms in document	解释全文术语
 	Search papers on Crossref	在 Crossref 检索论文
 	Searching Crossref…	正在检索 Crossref…
 	Add keywords after /search, e.g. /search quantum circuit synthesis	在 /search 后输入关键词，例如 /search quantum circuit synthesis
@@ -99,6 +108,7 @@
 	Summarize selection	概括所选文字
 	Pre-submission review of selection in English	投稿前预审 · 选中文字（英文）
 	Pre-submission review of this page in English	投稿前预审 · 本页（英文）
+	Pre-submission review of document in English	投稿前预审 · 全文（英文）
 	Explain selected text	解释所选文字
 	Explain the selected passage.	请解释所选文字。
 	Copy answer	复制回答
@@ -116,12 +126,15 @@
 	Send (Ctrl+Enter)	发送（Ctrl+Enter）
 	Explain terms	解释术语
 	Explain the key terms on this page.	请解释本页的关键术语。
+	Explain the key terms across the supplied pages of this document.	请解释这份文档所提供各页的关键术语。
 	Run command (Enter)	执行命令（回车）
 	Choose a model in Model settings to run this command.	在「模型设置」中选好模型，即可运行命令。
 	Summarize the main points of this page.	请概括本页的要点。
+	Summarize the main points across the supplied pages of this document.	请概括这份文档所提供各页的要点。
 	Summarize the main points of the selected passage.	请概括所选文字的要点。
 	Use the selected passage to explain the following.	请结合所选文字解释以下内容。
 	Use this page to explain the following.	请结合本页解释以下内容。
+	Use the supplied pages of this document to explain the following.	请结合这份文档所提供的页面解释以下内容。
 	Continue the saved conversation with this service	在此服务中继续已存对话
 	Could not save the conversation.	对话记录保存失败。
 	Could not load the conversation.	无法读取对话记录。

@@ -60,6 +60,10 @@ struct ChatRequest<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     think: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    truncate: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shift: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     options: Option<ReadingOptions>,
 }
 
@@ -134,11 +138,11 @@ pub(super) fn list_models() -> Result<Vec<String>, String> {
     local_models(PORT)
 }
 
-pub(super) fn chat(model: &str, messages: &[Message], images: &[&[u8]]) -> Result<String, String> {
-    chat_at(PORT, model, messages, images)
+pub(super) fn chat(model: &str, messages: &[Message], images: &[&[u8]], full_document: bool) -> Result<String, String> {
+    chat_at(PORT, model, messages, images, full_document)
 }
 
-fn chat_at(port: u16, model: &str, messages: &[Message], images: &[&[u8]]) -> Result<String, String> {
+fn chat_at(port: u16, model: &str, messages: &[Message], images: &[&[u8]], full_document: bool) -> Result<String, String> {
     if messages.last().is_none_or(|m| m.role != "user") {
         return Err(tl!("Enter a question to send to Ollama.").to_string());
     }
@@ -162,6 +166,10 @@ fn chat_at(port: u16, model: &str, messages: &[Message], images: &[&[u8]]) -> Re
         messages: wire,
         stream: false,
         think: qwen35.then_some(false),
+        // Keep the user's configured context size. In whole-document mode, ask the server to
+        // report a context overflow so a partial paper cannot look like a complete reading.
+        truncate: full_document.then_some(false),
+        shift: full_document.then_some(false),
         options: qwen35.then_some(ReadingOptions { num_predict: 1024 }),
     };
     let body = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
@@ -170,7 +178,22 @@ fn chat_at(port: u16, model: &str, messages: &[Message], images: &[&[u8]]) -> Re
         .content_type("application/json")
         .send(body.as_slice())
         .map_err(connection_error)?;
-    let reply: ChatResponse = decode(response)?;
+    let status = response.status();
+    let reply: ChatResponse = decode(response).map_err(|error| {
+        let lower = error.to_ascii_lowercase();
+        if full_document
+            && (status == ureq::http::StatusCode::PAYLOAD_TOO_LARGE
+                || ["context length", "context window", "context size", "input length", "prompt is too long", "input too long"]
+                    .iter()
+                    .any(|kind| lower.contains(kind)))
+        {
+            let hint =
+                tl!("Increase the context length in Ollama, choose a model with a larger context, or turn off Full document to ask about one page.");
+            format!("{error}\n{hint}")
+        } else {
+            error
+        }
+    })?;
     if matches!(reply.done_reason.as_deref(), Some("length" | "max_tokens")) {
         return Err(tl!("Ollama reached its output limit. Ask for a shorter answer or select a smaller passage.").to_string());
     }
@@ -244,13 +267,14 @@ mod tests {
             serde_json::from_slice::<Value>(&bytes).unwrap()
         });
         let history = [Message::system("Context"), Message::user("First page?"), Message::assistant("One."), Message::user("Current page?")];
-        let result = chat_at(port, "reader", &history, &[b"PNG", b"NEW"]);
+        let result = chat_at(port, "reader", &history, &[b"PNG", b"NEW"], false);
         assert_eq!(result.unwrap(), "Page two.");
         let request = server.join().unwrap();
         assert_eq!(request["model"], "reader:latest:local");
         assert_eq!(request["stream"], false);
         assert!(request.get("think").is_none());
         assert!(request.get("options").is_none());
+        assert!(request.get("truncate").is_none() && request.get("shift").is_none());
         assert_eq!(
             request["messages"],
             json!([
@@ -260,6 +284,22 @@ mod tests {
                 {"role": "user", "content": "Current page?", "images": ["UE5H","TkVX"]}
             ])
         );
+    }
+
+    #[test]
+    fn document_chat_requests_an_overflow_error_and_explains_how_to_recover() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            serve_one(&listener, "200 OK", "", json!({"models": [{"name": "reader:latest"}]}));
+            let (_, body) = serve_one(&listener, "400 Bad Request", "", json!({"error": "input exceeds available context size"}));
+            serde_json::from_slice::<Value>(&body).unwrap()
+        });
+        let error = chat_at(port, "reader", &[Message::user("First page. Last page.")], &[], true).unwrap_err();
+        let request = server.join().unwrap();
+        assert_eq!(request["truncate"], false);
+        assert_eq!(request["shift"], false);
+        assert!(error.contains("input exceeds available context size") && error.contains("turn off Full document"));
     }
 
     #[test]
@@ -276,7 +316,7 @@ mod tests {
             serve_one(&listener, "200 OK", "", models);
         });
         assert_eq!(local_models(port).unwrap(), vec!["local:latest"]);
-        let err = chat_at(port, "disguised", &[Message::user("Private page")], &[]).unwrap_err();
+        let err = chat_at(port, "disguised", &[Message::user("Private page")], &[], false).unwrap_err();
         assert!(err.contains("locally installed"));
         server.join().unwrap();
     }
@@ -293,7 +333,7 @@ mod tests {
             assert_eq!(wire["think"], false);
             assert_eq!(wire["options"]["num_predict"], 1024);
         });
-        let error = chat_at(port, "qwen3.5:2b", &[Message::user("Explain this page")], &[]).unwrap_err();
+        let error = chat_at(port, "qwen3.5:2b", &[Message::user("Explain this page")], &[], false).unwrap_err();
         assert!(error.contains("output limit"));
         server.join().unwrap();
     }
@@ -308,7 +348,7 @@ mod tests {
             let request: Value = serde_json::from_slice(&bytes).unwrap();
             assert!(request["messages"][0].get("images").is_none());
         });
-        let err = chat_at(port, "reader:tiny", &[Message::user("Question?")], &[]).unwrap_err();
+        let err = chat_at(port, "reader:tiny", &[Message::user("Question?")], &[], false).unwrap_err();
         assert!(err.contains("500") && err.contains("model load failed"));
         server.join().unwrap();
     }

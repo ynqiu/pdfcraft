@@ -175,6 +175,7 @@ mod tests {
             answer: "  段落\n\n <img src='ignored'> &amp;\r\n第二行".to_owned(),
             page: 2,
             label: "iv".to_owned(),
+            document: false,
             selected: true,
             page_text: true,
             image: false,
@@ -191,7 +192,7 @@ mod tests {
         let two = Archive::in_directory(temp.path().join("two"));
         let notebook = Library::default();
         let first = turn('a');
-        let second = turn('b');
+        let second = ArchivedTurn { document: true, selected: false, passage_start: None, ..turn('b') };
         one.put(&first).unwrap();
         two.put(&second).unwrap();
 
