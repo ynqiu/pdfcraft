@@ -1,6 +1,8 @@
+use craft::behavior::overlay::{Align, Side};
 use craft::behavior::{IconId, Mixed};
 use craft::ui::buttons::{IconButton, ToggleButton};
 use craft::ui::choice::Swatch;
+use craft::ui::contract::overlay::{Anchor, Place};
 use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft::ui::display::Divider;
 use craft::ui::form::SliderField;
@@ -259,11 +261,16 @@ pub(crate) fn context_rows(ui: &mut egui::Ui, cx: CommentMenuCx<'_>) -> Option<C
 pub(crate) struct QuickBarPick {
     /// The colour picked from a swatch, for the selected comments this tool made.
     pub(crate) colour: Option<Rgb>,
-    /// The Other… cell of the colour or fill palette was activated: the caller opens the picker for it.
-    pub(crate) request: Option<ColorRequest>,
+    /// The Other… cell of the tool's colour palette was activated.
+    pub(crate) colour_request: Option<ColorRequest>,
+    /// The Other… cell of the tool's fill palette was activated.
+    pub(crate) fill_request: Option<ColorRequest>,
 }
 
-/// A control that opens a popover under it: `opener` draws the control, a click on it opens and closes the
+/// Identifies the document's right property rail, where palettes open toward the page.
+pub(crate) const TOOL_OPTIONS_RAIL: &str = "annotation-tool-options";
+
+/// A control that opens a popover beside it: `opener` draws the control, a click on it opens and closes the
 /// popover, and `body` fills it; a body that reports it is done (a choice that ends the popover's use) closes it. The
 /// popover's open flag is the opener's own, kept in the UI's memory. The framework runs `body` in each of its passes
 /// (sizing, then the one that takes input), so a body keeps what a pass picked rather than overwrite it with a later
@@ -283,7 +290,11 @@ pub(crate) fn popover_from(
     }
     let mut done = false;
     // The popover runs its body in a sizing pass and again in the pass that shows it.
-    Popover::new(label.to_string(), Bind::bound(&mut open)).opened_by(&resp).show(ui, |ui, _| {
+    let mut popover = Popover::new(label.to_string(), Bind::bound(&mut open)).opened_by(&resp);
+    if ui.stack().iter().any(|node| node.tags().contains(TOOL_OPTIONS_RAIL)) {
+        popover = popover.overlay(|overlay| overlay.place(Place::anchored(Anchor::Response, Side::Start, Align::Start).flipping_across()));
+    }
+    popover.show(ui, |ui, _| {
         done |= body(ui);
     });
     open &= !done;
@@ -302,18 +313,19 @@ pub(crate) fn quick_bar_controls(ui: &mut egui::Ui, tool: CommentTool, prefs: &m
     let style = prefs.style(tool);
     let mut out = QuickBarPick::default();
     pin_button(ui, prefs);
+    let colour_label = if tool.has_border_color() { tl!("Text color") } else { tl!("Colour") };
     popover_from(
         ui,
-        tl!("Colour"),
-        |ui| Swatch::new(tl!("Colour"), colours::to_srgba(style.color)).show(ui).response,
+        colour_label,
+        |ui| Swatch::new(colour_label, colours::to_srgba(style.color)).show(ui).response,
         |ui| {
-            let pick = palette(ui, tl!("Colour"), Some(style.color), "comment.tool.colour", recent);
+            let pick = palette(ui, colour_label, Some(style.color), "comment.tool.colour", recent);
             if let Some(c) = pick.picked {
                 prefs.set_color(tool, c);
                 out.colour = Some(c);
             }
             if pick.request.is_some() {
-                out.request = pick.request;
+                out.colour_request = pick.request;
             }
             false
         },
@@ -332,7 +344,7 @@ pub(crate) fn quick_bar_controls(ui: &mut egui::Ui, tool: CommentTool, prefs: &m
                     prefs.set_fill(tool, f);
                 }
                 if pick.request.is_some() {
-                    out.request = pick.request;
+                    out.fill_request = pick.request;
                 }
                 false
             },

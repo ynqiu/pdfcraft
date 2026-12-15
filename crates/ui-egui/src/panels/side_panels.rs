@@ -631,6 +631,44 @@ fn page_toolbar(app: &mut PdfCraftApp, ui: &mut Ui, rect: egui::Rect, width: f32
     }
 }
 
+/// Lay out the tool row independently of the active tool's properties.
+fn document_with_tools(app: &mut PdfCraftApp, ui: &mut Ui, rect: egui::Rect) {
+    let env = Env::of(ui);
+    let tokens = &env.tokens;
+    let inset = tokens.space.gap.tight;
+    let trim = (tokens.space.pad.control - inset).max(0.0);
+    let row = tokens.size.rail.button + 2.0 * inset;
+    let width = page_toolbar_width(app, &DockSizes::of_scope(ui));
+    let (header, body) = rect.split_top_bottom_at_y(rect.top() + row.min(rect.height()));
+    let has_options = crate::hotbar::has_tool_options(app);
+    let edge = rect.right() - row.min(rect.width() * 0.5);
+    let (bar, toggle) = header.split_left_right_at_x(if has_options { edge } else { rect.right() });
+    in_room(ui, bar, |ui| page_toolbar(app, ui, bar, width, trim));
+
+    let chrome = craft::ui::style::rgba_color(tokens.color.surface.chrome);
+    if has_options {
+        ui.painter().rect_filled(toggle, 0.0, chrome);
+        let collapsed = app.hotbar.options_collapsed;
+        let (icon, label) =
+            if collapsed { ("chevron_left", tl!("Show annotation settings")) } else { ("chevron_right", tl!("Hide annotation settings")) };
+        if IconButton::new(IconId::new(icon)).label(label).expanded(!collapsed).show_at(ui, toggle.shrink(inset)).clicked() {
+            app.hotbar.options_collapsed = !collapsed;
+        }
+    }
+
+    let (page, options) = body.split_left_right_at_x(if has_options && !app.hotbar.options_collapsed { edge } else { rect.right() });
+    in_room(ui, page, |ui| document_view(app, ui, page));
+    if options.width() > 0.0 {
+        ui.painter().rect_filled(options, 0.0, chrome);
+        in_room(ui, options, |ui| {
+            egui::ScrollArea::vertical().id_salt("page-tool-properties").auto_shrink([false, false]).show(ui, |ui| {
+                ui.add_space(inset);
+                crate::hotbar::show_tool_options(app, ui);
+            });
+        });
+    }
+}
+
 /// The dock's panels over the app in one pass.
 struct Panels<'a> {
     app: &'a mut PdfCraftApp,
@@ -677,20 +715,7 @@ impl DockPanels<PanelId> for Panels<'_> {
             }
             GroupAt::Show(rect) if panels.contains(&PanelId::Document) => {
                 if self.page_tools {
-                    let env = Env::of(ui);
-                    let width = page_toolbar_width(self.app, &DockSizes::of_scope(ui));
-                    let inset = env.tokens.space.gap.tight;
-                    let trim = (env.tokens.space.pad.control - inset).max(0.0);
-                    let height = if crate::hotbar::has_tool_options(self.app) {
-                        crate::hotbar::measure_rail(self.app, ui, width) - 2.0 * trim
-                    } else {
-                        env.tokens.size.rail.button + 2.0 * inset
-                    };
-                    // Keep the saved dock placement for hide/show and re-docking, but omit its grip and splitter
-                    // from the reader's page. Only an active tool with options needs more than one row.
-                    let (bar, page) = rect.split_top_bottom_at_y(rect.top() + height.clamp(0.0, rect.height()));
-                    in_room(ui, bar, |ui| page_toolbar(self.app, ui, bar, width, trim));
-                    in_room(ui, page, |ui| document_view(self.app, ui, page));
+                    document_with_tools(self.app, ui, rect);
                 } else {
                     document_view(self.app, ui, rect);
                 }
@@ -1608,6 +1633,48 @@ mod tests {
             assert!(height >= select.height() && height <= select.height() * 4.0 / 3.0, "the whole row takes one button plus its padding: {height}");
             show_panel(h.state_mut(), PanelId::Toolbar, true).unwrap();
             h.run_steps(4);
+        }
+    }
+
+    #[test]
+    fn annotation_options_take_width_at_the_right_without_moving_the_toolbar_or_opening_a_side_panel() {
+        use egui::accesskit::Role;
+
+        let mut h = harness(|app| {
+            app.desktop_toolbar_layout = true;
+            command(app, true, &json!({})).unwrap();
+            let bytes = app.session.create_blank(300.0, 400.0, 1).unwrap();
+            app.open_bytes(&egui::Context::default(), "blank.pdf", None, bytes.as_ref().clone()).unwrap();
+            app.set_left_open(false);
+        });
+        for bookmarks in [false, true] {
+            show_panel(h.state_mut(), PanelId::Bookmarks, bookmarks).unwrap();
+            h.run_steps(4);
+            let page = h.state().views[0].viewport_rect();
+            let toolbar_y = h.get_by_role_and_label(Role::Button, "Select").rect().center().y;
+            let inspector = bookmarks.then_some(PanelId::Bookmarks);
+            for (command, property) in [("comment.highlight", "Colour"), ("comment.freetext", "Font size")] {
+                h.get_by_role_and_label(Role::Button, &crate::commands::control_label(command)).click();
+                h.run_steps(4);
+                let narrowed = h.state().views[0].viewport_rect();
+                let control = h.get_by_label(property).rect();
+                assert!(narrowed.width() < page.width() && control.left() >= narrowed.right());
+                assert_eq!(narrowed.top(), page.top(), "changing tools must not push the PDF down");
+                assert_eq!(h.get_by_role_and_label(Role::Button, "Select").rect().center().y, toolbar_y);
+                assert_eq!(open_side(&h.state().dock), inspector);
+            }
+            h.get_by_label("Hide annotation settings").click();
+            h.run_steps(4);
+            assert_eq!(h.state().views[0].viewport_rect(), page);
+            assert!(h.query_by_label("Font size").is_none());
+            h.get_by_label("Show annotation settings").click();
+            h.run_steps(4);
+            assert!(h.get_by_label("Font size").rect().left() >= h.state().views[0].viewport_rect().right());
+            h.get_by_role_and_label(Role::Button, "Select").click();
+            h.run_steps(4);
+            assert_eq!(h.state().views[0].viewport_rect(), page, "Select gives the page the space back");
+            assert!(h.query_by_label("Hide annotation settings").is_none());
+            assert_eq!(open_side(&h.state().dock), inspector);
         }
     }
 

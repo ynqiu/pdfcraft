@@ -134,3 +134,8 @@
 	Compact header	紧凑顶栏
 	Separate navigation row	独立导航栏
 	Modes	工作区
+	Show annotation settings	展开标注设置
+	Hide annotation settings	收起标注设置
+@id	comment.freetext	添加文本
+@id	comment.highlight	高亮
+@id	comment.underline	下划线

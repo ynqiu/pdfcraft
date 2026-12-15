@@ -43,6 +43,8 @@ const SLOT_USER: SlotId = 100;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Hotbar {
+    #[serde(skip)]
+    pub(crate) options_collapsed: bool,
     /// The width offered by the dock for laying out the toolbar on the last pass.
     #[serde(skip)]
     pub(crate) layout_width: Option<f32>,
@@ -203,7 +205,7 @@ pub(crate) fn rail_cells(app: &PdfCraftApp) -> usize {
     slots(app).len()
 }
 
-/// Tools with options under their buttons need room for the toolbar footer.
+/// Whether the active tool exposes style or annotation controls.
 pub(crate) fn has_tool_options(app: &PdfCraftApp) -> bool {
     matches!(app.quick_tool, QuickTool::Fill(FillTool::Text | FillTool::Date) | QuickTool::AddText | QuickTool::Comment(_))
 }
@@ -276,7 +278,8 @@ pub(crate) fn show_rail(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
 fn show_rail_over(app: &mut PdfCraftApp, ui: &mut egui::Ui, toolbar: &Tracked<Vec<ToolSlot<String>>>, last_used: &Tracked<LastUsed<String>>) {
     let current = current_tool(app);
     let editing = app.hotbar.drawer_open;
-    let opens = if crate::side_panels::top_editing_layout(app) { Side::Below } else { Side::End };
+    let page_bar = crate::side_panels::top_editing_layout(app);
+    let opens = if page_bar { Side::Below } else { Side::End };
     let mut rail = ToolRail::new(tl!("Toolbar").to_string(), toolbar, &current, last_used)
         .opens(opens)
         .edit_toolbar(tl!("Edit toolbar").to_string())
@@ -284,7 +287,11 @@ fn show_rail_over(app: &mut PdfCraftApp, ui: &mut egui::Ui, toolbar: &Tracked<Ve
     if editing {
         rail = rail.editing();
     }
-    let output = rail.show_rail(ui, |ui, _footer| footer_controls(ui, app));
+    let output = rail.show_rail(ui, |ui, _footer| {
+        if !page_bar {
+            footer_controls(ui, app);
+        }
+    });
     if let Some(next) = output.last_used {
         app.hotbar.last_used = next;
     }
@@ -343,7 +350,15 @@ fn selected_fill_text(app: &PdfCraftApp) -> Option<(usize, usize)> {
         .then_some((page, annotation))
 }
 
-/// The controls of the active tool under the rail's slots.
+/// The active tool's properties, in the document's vertical options rail.
+pub(crate) fn show_tool_options(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+    let rail = egui::UiBuilder::new()
+        .layout(egui::Layout::top_down(egui::Align::Center))
+        .ui_stack_info(egui::UiStackInfo::default().with_tag(comments::TOOL_OPTIONS_RAIL));
+    ui.scope_builder(rail, |ui| footer_controls(ui, app));
+}
+
+/// Options shared by the docked toolbar and the document's properties rail.
 fn footer_controls(ui: &mut egui::Ui, app: &mut PdfCraftApp) {
     match app.quick_tool {
         QuickTool::Fill(FillTool::Text | FillTool::Date) => fill_text_controls(ui, app),
@@ -392,21 +407,7 @@ fn fill_text_controls(ui: &mut egui::Ui, app: &mut PdfCraftApp) {
     let mut size = app.fill_text_size;
     // #1274: the size also applies to the Fill & Sign text that is selected, once per committed change (a typed
     // value, or the end of a drag), so a drag adds one undo step and not one per frame.
-    let mut committed = false;
-    comments::popover_from(
-        ui,
-        tl!("Font size"),
-        |ui| IconButton::new(IconId::new("a-large-small")).label(tl!("Font size")).show(ui).response,
-        |ui| {
-            let field = SliderField::new(tl!("Font size"), Bind::bound(&mut size), min..=max)
-                .scale(SliderScale::Log)
-                .typed_decimals(12)
-                .unit_kind(UnitKind::Points)
-                .show(ui);
-            committed |= field.edit.events.committed().is_some();
-            false
-        },
-    );
+    let committed = font_size_control(ui, &mut size, min..=max);
     app.fill_text_size = size;
     if committed
         && let Some((page, index)) = picked
@@ -427,6 +428,26 @@ fn fill_text_controls(ui: &mut egui::Ui, app: &mut PdfCraftApp) {
             false
         },
     );
+}
+
+/// Keep the slider editable across frames, and commit only once when typing or dragging ends.
+fn font_size_control(ui: &mut egui::Ui, size: &mut f64, range: std::ops::RangeInclusive<f64>) -> bool {
+    let mut committed = false;
+    comments::popover_from(
+        ui,
+        tl!("Font size"),
+        |ui| IconButton::new(IconId::new("a-large-small")).label(tl!("Font size")).show(ui).response,
+        |ui| {
+            let field = SliderField::new(tl!("Font size"), Bind::bound(size), range.clone())
+                .scale(SliderScale::Log)
+                .typed_decimals(12)
+                .unit_kind(UnitKind::Points)
+                .show(ui);
+            committed |= field.edit.events.committed().is_some();
+            false
+        },
+    );
+    committed
 }
 
 /// Fill & Sign's Border controls for typed text: its width, colour and shape, for the selected text (`picked`), or
@@ -558,6 +579,25 @@ fn comment_controls(ui: &mut egui::Ui, app: &mut PdfCraftApp, tool: comments::Co
             Some(p) => (p.border_color, p.color.unwrap_or(style.color)),
             None => (style.border_color, style.color),
         };
+        if let Some(default_size) = app.comment_prefs.font_size(tool) {
+            let stored = selected.as_ref().and_then(|(.., p)| p.as_ref()?.font_size);
+            // While dragging, keep the draft separate from the existing annotation's saved size.
+            let draft = ui.make_persistent_id(("annotation-font-size", tool, selected.as_ref().map(|(page, index, _)| (*page, *index))));
+            let mut size = ui.data(|d| d.get_temp::<f64>(draft)).or(stored).unwrap_or(default_size);
+            let before = size;
+            let committed = font_size_control(ui, &mut size, comments::MIN_FONT_SIZE..=comments::MAX_FONT_SIZE);
+            if committed {
+                ui.data_mut(|d| d.remove::<f64>(draft));
+                app.comment_prefs.set_font_size(tool, size);
+                if let Some((page, index, _)) = &selected
+                    && stored.is_none_or(|old| (old - size).abs() > 0.0005)
+                {
+                    app.apply_edit(ui.ctx(), Edit::FontSizeAnnotation { page: *page, index: *index, size });
+                }
+            } else if size != before {
+                ui.data_mut(|d| d.insert_temp(draft, size));
+            }
+        }
         let pick = border_colour_control(ui, own, text, "hotbar.comment-border-colour", &app.recent_colours);
         if let Some(color) = pick.choice {
             app.comment_prefs.set_border_color(tool, color);
@@ -584,12 +624,18 @@ fn comment_controls(ui: &mut egui::Ui, app: &mut PdfCraftApp, tool: comments::Co
     {
         app.colour_selection(ui.ctx(), color, |a| comments::made_by(a, tool));
     }
-    if let Some(request) = pick.request {
+    if let Some(request) = pick.colour_request {
         open_picker(app, request, move |app: &mut PdfCraftApp, ctx: &egui::Context, picked_colour: Srgba| {
             let color = from_srgba(picked_colour);
+            app.comment_prefs.set_color(tool, color);
             if app.active_ids().and_then(|(_, id)| app.session.get(id)).is_some_and(|doc| doc.allows_annotation()) {
                 app.colour_selection(ctx, color, |a| comments::made_by(a, tool));
             }
+        });
+    }
+    if let Some(request) = pick.fill_request {
+        open_picker(app, request, move |app: &mut PdfCraftApp, _: &egui::Context, picked_colour: Srgba| {
+            app.comment_prefs.set_fill(tool, Some(from_srgba(picked_colour)));
         });
     }
 }

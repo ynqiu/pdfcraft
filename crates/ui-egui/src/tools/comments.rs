@@ -50,7 +50,7 @@ pub(crate) use geometry::page_rotation;
 pub(crate) use geometry::snapped_caret;
 pub use geometry::{drawn_text_box_rect, snug_text_box_rect, text_box_rect};
 pub use menu::CanvasAction;
-pub(crate) use menu::{CommentMenuCx, MenuRights, context_rows, pin_button, popover_from, quick_bar_controls};
+pub(crate) use menu::{CommentMenuCx, MenuRights, TOOL_OPTIONS_RAIL, context_rows, pin_button, popover_from, quick_bar_controls};
 pub(crate) use overlay::{Hover, show};
 pub(crate) use popups::note_popups;
 pub(crate) use state::PageCx;
@@ -63,8 +63,8 @@ pub(crate) use tool::{CommentsTool, PastePlacement, context_anchor, context_comm
 /// Maximum stroke thickness offered by commenting controls, in PDF points.
 pub const MAX_LINE_WIDTH: f64 = 100.0;
 /// The font sizes a text box or callout default may take (Comment Properties' range).
-const MIN_FONT_SIZE: f64 = 1.0;
-const MAX_FONT_SIZE: f64 = 400.0;
+pub(crate) const MIN_FONT_SIZE: f64 = 1.0;
+pub(crate) const MAX_FONT_SIZE: f64 = 400.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CommentTool {

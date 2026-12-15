@@ -169,6 +169,9 @@ fn state_of(app: &PdfCraftApp, ctx: &egui::Context, command: &CommandRef, gated:
     let enabled = enabled(app, ctx, command);
     // L-72: on a control whose label shows whole, the tooltip is the hint alone (with the chord), as production's.
     let mut state = CommandState::new().enabled(enabled).hint_alone(true);
+    if matches!(command.id.as_str(), "comment.freetext" | "comment.highlight" | "comment.underline") {
+        state = state.title(super::control_label(&command.id));
+    }
     if let Some(checked) = checked(app, command) {
         state = state.checked(checked);
     }
