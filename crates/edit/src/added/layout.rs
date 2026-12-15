@@ -1,3 +1,5 @@
+use pdfcraft_fonts::{chinese_has, is_chinese, shape_chinese};
+
 use super::types::{AddedImage, AddedText};
 use super::{
     Content, Document, EditError, GlyphError, Level, ObjRef, Object, ParagraphBidiInfo, ShapedScript, shape_arabic, shape_hebrew, shape_thai,
@@ -38,10 +40,10 @@ pub(super) fn wrapped(t: &AddedText) -> Vec<(String, bool, usize)> {
     for (index, para) in t.text.split('\n').enumerate() {
         // Arabic or Hebrew: laid out with the bidirectional algorithm and shaped.
         let rtl_script = para.chars().any(|c| is_arabic(c) || is_hebrew(c));
-        let thai = para.chars().any(is_thai);
-        if thai
+        let cluster_wrap = para.chars().any(|c| is_thai(c) || is_chinese(c));
+        if cluster_wrap
             && !rtl_script
-            && let Ok(lines) = thai_lines(t, para, width)
+            && let Ok(lines) = cluster_lines(t, para, width)
         {
             out.extend(lines.into_iter().map(|line| (line, false, index)));
             continue;
@@ -51,7 +53,7 @@ pub(super) fn wrapped(t: &AddedText) -> Vec<(String, bool, usize)> {
         // sum of its words' and shaping stays linear in the paragraph's length. The space is the
         // paragraph's; a space between Latin words is drawn in the item's font, a few hundredths
         // of an em apart.
-        let measure = |s: &str| if rtl_script || thai { shaped_width(t, s, rtl) } else { latin_width(t, s) };
+        let measure = |s: &str| if rtl_script || cluster_wrap { shaped_width(t, s, rtl) } else { latin_width(t, s) };
         let space = measure(" ");
         let (mut line, mut line_w) = (String::new(), 0.0);
         // Widths add up (the standard-14 widths have no kerning), so each word is measured once
@@ -77,12 +79,12 @@ pub(super) fn wrapped(t: &AddedText) -> Vec<(String, bool, usize)> {
     out
 }
 
-/// Thai wrapping: a row ends before a word that would overflow it, the words found by the
+/// Thai and Chinese wrapping: a row ends before a word that would overflow it, the breaks found by the
 /// dictionary ([`crate::linebreak`]) inside runs without spaces and at the spaces between them. The
 /// spaces where a row ends are dropped, as in the Latin wrapper. Only a word wider than the row is
 /// broken inside, at shaped cluster boundaries, which never detach a tone or vowel mark from its
 /// base.
-fn thai_lines(t: &AddedText, para: &str, width: f64) -> Result<Vec<String>, EditError> {
+fn cluster_lines(t: &AddedText, para: &str, width: f64) -> Result<Vec<String>, EditError> {
     let (pieces, _) = shaped_layout(t, para, false)?;
     let mut atoms = Vec::new();
     for piece in pieces {
@@ -208,12 +210,8 @@ pub fn first_undrawable(t: &AddedText) -> Option<char> {
     if t.font_resource.is_some() {
         return None;
     }
-    if t.text.chars().any(is_thai) {
-        if let Some(c) = t.text.chars().find(|c| is_thai(*c) && !pdfcraft_fonts::thai_has(*c)) {
-            return Some(c);
-        }
-        let rest = AddedText { text: t.text.chars().filter(|c| !is_thai(*c)).collect(), ..t.clone() };
-        return first_undrawable(&rest);
+    if let Some(c) = t.text.chars().find(|&c| is_thai(c) && !pdfcraft_fonts::thai_has(c) || is_chinese(c) && !chinese_has(c)) {
+        return Some(c);
     }
     // Arabic or Hebrew that nothing can draw: there's no face, or the face lacks it.
     if let Some(c) =
@@ -225,7 +223,7 @@ pub fn first_undrawable(t: &AddedText) -> Option<char> {
         // Drawn line by line in the item's standard font or the bundled Inter face (`\n` splits
         // lines). Without the face that is also how `draw` redraws an existing item, so it's
         // checked that way.
-        return t.text.split('\n').find_map(|line| line.chars().find(|c| undrawable_char(*c)));
+        return t.text.split('\n').find_map(|line| line.chars().find(|&c| !is_thai(c) && !is_chinese(c) && undrawable_char(c)));
     }
     // What `shaped_layout` leaves to the standard font or the bundled Inter face, exactly as
     // `draw_shaped` splits it.
@@ -292,7 +290,9 @@ pub(super) fn shaped_layout(t: &AddedText, line: &str, rtl: bool) -> Result<(Vec
         let mut segments: Vec<(Option<ShapedScript>, String)> = Vec::new();
         for c in text.chars().filter(|c| !is_bidi_control(*c)) {
             let after_hebrew = segments.last().is_some_and(|(kind, _)| *kind == Some(ShapedScript::Hebrew));
-            let script = if is_thai(c) {
+            let script = if is_chinese(c) {
+                Some(ShapedScript::Chinese)
+            } else if is_thai(c) {
                 Some(ShapedScript::Thai)
             } else if is_hebrew(c) || (run_rtl && after_hebrew && !c.is_alphanumeric() && pdfcraft_fonts::hebrew_has(c)) {
                 Some(ShapedScript::Hebrew)
@@ -314,6 +314,7 @@ pub(super) fn shaped_layout(t: &AddedText, line: &str, rtl: bool) -> Result<(Vec
                 let shaped = match script {
                     ShapedScript::Arabic => shape_arabic(&s, run_rtl).map_err(|e| arabic_error(e, &s))?,
                     ShapedScript::Hebrew => shape_hebrew(&s, run_rtl).map_err(|e| hebrew_error(e, &s))?,
+                    ShapedScript::Chinese => shape_chinese(&s).map_err(|e| chinese_error(e, &s))?,
                     ShapedScript::Thai => shape_thai(&s).map_err(|e| thai_error(e, &s))?,
                     // Not a script this layout splits out; shaped as such all the same.
                     ShapedScript::Latin => {
@@ -355,6 +356,14 @@ pub(super) fn hebrew_error(e: GlyphError, text: &str) -> EditError {
             .into(),
         GlyphError::Missing => format!("the Hebrew font can't show \"{text}\""),
         GlyphError::TooComplex => format!("the Hebrew font's glyphs for \"{text}\" are too complex"),
+    })
+}
+
+pub(super) fn chinese_error(e: GlyphError, text: &str) -> EditError {
+    EditError::Invalid(match e {
+        GlyphError::NoFont => "Chinese text needs a bundled CJK document font".into(),
+        GlyphError::Missing => format!("the Chinese font cannot draw {text:?}"),
+        GlyphError::TooComplex => "the Chinese glyphs exceed the outline limit".into(),
     })
 }
 

@@ -408,7 +408,10 @@ pub fn with_missing_appearances_cached(doc: &Document, cache: &mut AppearanceCac
                 continue;
             }
             let has_normal = d.get(b"AP").is_some_and(|ap| doc.resolve(ap).as_dict().is_some_and(|ap| ap.contains(b"N")));
-            if has_normal {
+            // Older PdfCraft versions kept the original Han text in Contents but marked its
+            // question-mark appearance. Rebuild that drawing in the display copy as well.
+            let can_repair = d.name(b"Subtype") == Some(b"FreeText") && pdfcraft_fonts::undrawn_mark(&d).is_some_and(pdfcraft_fonts::chinese_has);
+            if has_normal && !can_repair {
                 continue;
             }
             let crop = appearance::is_drawn_from_points(&d)

@@ -1639,7 +1639,7 @@ fn flattening_skips_replies_in_the_question_mark_check_and_keeps_skipped_group_m
         &page,
         "<< /Type /Annot /Subtype /Square /Rect [10 10 60 40] /F 4 /AP << /N 8 0 R >> >>",
         // A text-box reply whose text Helvetica can't draw, with no appearance.
-        "<< /Type /Annot /Subtype /FreeText /Rect [10 50 150 80] /DA (0 g /Helv 12 Tf) /Contents <FEFF6B228FCE> /F 4 /IRT 5 0 R >>",
+        "<< /Type /Annot /Subtype /FreeText /Rect [10 50 150 80] /DA (0 g /Helv 12 Tf) /Contents <FEFFD83DDE00> /F 4 /IRT 5 0 R >>",
         // A hidden member of the square's group.
         "<< /Type /Annot /Subtype /Circle /Rect [70 10 100 40] /F 6 /IRT 5 0 R /RT /Group /AP << /N 8 0 R >> >>",
         &stream("/Type /XObject /Subtype /Form /BBox [0 0 50 30]", "0 0 1 rg 0 0 50 30 re f"),
@@ -1804,35 +1804,35 @@ fn flattening_refuses_what_would_bake_in_question_marks() {
         ]);
         let before = write_incremental(&doc, &SaveOptions::default()).unwrap();
         let err = flatten(&mut doc, &[0], comments, fields).unwrap_err().to_string();
-        assert!(err.contains(what) && err.contains("page 1") && err.contains("\"欢\" (U+6B22)") && err.contains("nothing was flattened"), "{err}");
+        assert!(err.contains(what) && err.contains("page 1") && err.contains("\"😀\" (U+1F600)") && err.contains("nothing was flattened"), "{err}");
         assert_eq!(write_incremental(&doc, &SaveOptions::default()).unwrap(), before, "a refused flatten changes nothing");
         assert!(pdfcraft_model::pages(&doc)[0].dict.contains(b"Annots"), "the annotation is still there");
     };
     refused(
-        "<< /Type /Annot /Subtype /FreeText /Rect [10 10 150 40] /DA (0 g /Helv 12 Tf) /Contents <FEFF6B228FCE> /F 4 >>",
+        "<< /Type /Annot /Subtype /FreeText /Rect [10 10 150 40] /DA (0 g /Helv 12 Tf) /Contents <FEFFD83DDE00> /F 4 >>",
         true,
         false,
         "a comment",
     );
     refused(
-        "<< /Type /Annot /Subtype /FreeText /Rect [10 10 150 40] /DA (0 g /Helv 12 Tf) /Contents <FEFF6B228FCE> /F 4 /AP << /N 6 0 R >> /PCUndrawn <FEFF6B22> >>",
+        "<< /Type /Annot /Subtype /FreeText /Rect [10 10 150 40] /DA (0 g /Helv 12 Tf) /Contents <FEFFD83DDE00> /F 4 /AP << /N 6 0 R >> /PCUndrawn <FEFFD83DDE00> >>",
         true,
         false,
         "a comment",
     );
     refused(
-        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V <FEFF6B228FCE> /Rect [10 10 150 40] /F 4 /AP << /N 6 0 R >> /PCUndrawn <FEFF6B22> >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V <FEFFD83DDE00> /Rect [10 10 150 40] /F 4 /AP << /N 6 0 R >> /PCUndrawn <FEFFD83DDE00> >>",
         false,
         true,
         "a form field",
     );
-    // Drawn by another program, with a font that has 欢: no mark, so it flattens.
+    // Drawn by another program, with a font that has 😀: no mark, so it flattens.
     let mut doc = build(&[
         "<< /Type /Catalog /Pages 2 0 R >>",
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> /Contents 4 0 R /Annots [5 0 R] >>",
         &page,
-        "<< /Type /Annot /Subtype /FreeText /Rect [10 10 150 40] /DA (0 g /Helv 12 Tf) /Contents <FEFF6B228FCE> /F 4 /AP << /N 6 0 R >> >>",
+        "<< /Type /Annot /Subtype /FreeText /Rect [10 10 150 40] /DA (0 g /Helv 12 Tf) /Contents <FEFFD83DDE00> /F 4 /AP << /N 6 0 R >> >>",
         "<< /Type /XObject /Subtype /Form /BBox [0 0 140 30] /Length 0 >>\nstream\n\nendstream",
     ]);
     assert_eq!(flatten(&mut doc, &[0], true, false).unwrap(), 1);
@@ -9258,9 +9258,9 @@ fn thai_headers_footers_and_watermarks_are_drawn_from_the_thai_face() {
 fn page_text_the_standard_fonts_cant_draw_is_refused() {
     let mut doc = fixture();
     let before: Vec<Vec<String>> = (0..3).map(|p| streams(&reopen(&doc), p)).collect();
-    let text = AddedText { rect: [72.0, 600.0, 300.0, 700.0], text: "日本語のテキスト".into(), ..AddedText::default() };
+    let text = AddedText { rect: [72.0, 600.0, 300.0, 700.0], text: "🦄".into(), ..AddedText::default() };
     let err = add_content(&mut doc, 0, &Content::Text(text)).unwrap_err().to_string();
-    assert!(err.contains("\"日\" (U+65E5)"), "{err}");
+    assert!(err.contains("\"🦄\" (U+1F984)"), "{err}");
     let hf = HeaderFooter {
         text: ["Ελληνικά".into(), String::new(), String::new(), String::new(), String::new(), String::new()],
         ..HeaderFooter::default()
@@ -9275,8 +9275,8 @@ fn page_text_the_standard_fonts_cant_draw_is_refused() {
     add_content(&mut doc, 0, &Content::Text(text.clone())).unwrap();
     // Retyping existing text is refused the same way, and the whole document is left as it was.
     let saved = write_incremental(&doc, &SaveOptions::default()).unwrap();
-    let retyped = AddedText { text: "Café 中".into(), ..text.clone() };
-    assert!(update_content(&mut doc, 0, 0, &Content::Text(retyped)).unwrap_err().to_string().contains("U+4E2D"));
+    let retyped = AddedText { text: "Café 🦄".into(), ..text.clone() };
+    assert!(update_content(&mut doc, 0, 0, &Content::Text(retyped)).unwrap_err().to_string().contains("U+1F984"));
     assert_eq!(write_incremental(&doc, &SaveOptions::default()).unwrap(), saved, "a refused update changes nothing");
     // A carriage return is checked where it would be drawn: added text splits on LF only, so
     // CRLF would leave a `?`; headers and watermarks split CRLF into lines, but not a lone CR.
@@ -9293,13 +9293,13 @@ fn page_text_the_standard_fonts_cant_draw_is_refused() {
     let arabic = |text: &str| AddedText { rect: [72.0, 600.0, 300.0, 700.0], text: text.into(), ..AddedText::default() };
     // U+061C is in the Arabic block but is a direction mark that's dropped, not shaped: it never
     // makes text drawable, nor (with the face) undrawable.
-    assert!(add_content(&mut doc, 0, &Content::Text(arabic("\u{061C}中"))).is_err());
+    assert!(add_content(&mut doc, 0, &Content::Text(arabic("\u{061C}🦄"))).is_err());
     if pdfcraft_fonts::arabic_has('م') {
         add_content(&mut doc, 0, &Content::Text(arabic("مرحبا Hello"))).unwrap();
         add_content(&mut doc, 0, &Content::Text(arabic("\u{061C}Hello"))).unwrap();
-        for text in ["مرحبا 中", "\u{061C}中"] {
+        for text in ["مرحبا 🦄", "\u{061C}🦄"] {
             let err = add_content(&mut doc, 0, &Content::Text(arabic(text))).unwrap_err().to_string();
-            assert!(err.contains("U+4E2D"), "{text:?}: {err}");
+            assert!(err.contains("U+1F984"), "{text:?}: {err}");
         }
     } else {
         // #403's own refusal says what's missing; the Add-text editor still keeps the draft.
@@ -9310,8 +9310,8 @@ fn page_text_the_standard_fonts_cant_draw_is_refused() {
         // the standard font would write as `?`.
         let n = list_added(&doc).iter().filter(|a| a.page == 0).count();
         add_content(&mut doc, 0, &Content::Text(arabic("x"))).unwrap();
-        let err = update_content(&mut doc, 0, n, &Content::Text(arabic("ب中"))).unwrap_err().to_string();
-        assert!(err.contains("U+4E2D"), "{err}");
+        let err = update_content(&mut doc, 0, n, &Content::Text(arabic("ب🦄"))).unwrap_err().to_string();
+        assert!(err.contains("U+1F984"), "{err}");
         update_content(&mut doc, 0, n, &Content::Text(arabic("ب"))).unwrap();
     }
 }
@@ -9827,6 +9827,28 @@ fn hostile_form_xobjects_are_read_once() {
 }
 
 #[test]
+fn added_chinese_text_wraps_and_remains_editable_after_saving() {
+    let mut doc = fixture();
+    let t = AddedText { rect: [0.0, 0.0, 32.0, 200.0], size: 16.0, text: "中文批注".into(), ..AddedText::default() };
+    if !pdfcraft_fonts::chinese_has('中') {
+        assert_eq!(first_undrawable(&t), Some('中'));
+        assert!(add_content(&mut doc, 0, &Content::Text(t)).is_err());
+        return;
+    }
+    assert_eq!(first_undrawable(&t), None);
+    assert_eq!(super::added::lines(&t), ["中文", "批注"]);
+    add_content(&mut doc, 0, &Content::Text(t.clone())).unwrap();
+    let mut reopened = reopen(&doc);
+    let item = &list_added(&reopened)[0];
+    assert_eq!(item.content, Content::Text(AddedText { rect: super::added::text_rect(&t), ..t.clone() }));
+    let edited = AddedText { text: "混合 AI，图 17。".into(), rect: [20.0, 40.0, 300.0, 100.0], ..t };
+    update_content(&mut reopened, 0, 0, &Content::Text(edited.clone())).unwrap();
+    let reopened = reopen(&reopened);
+    assert_eq!(list_added(&reopened)[0].content, Content::Text(AddedText { rect: super::added::text_rect(&edited), ..edited }));
+    assert!(streams(&reopened, 0).iter().any(|s| s.contains("/ActualText <FEFF6DF75408")));
+}
+
+#[test]
 fn added_thai_text_wraps_clusters_and_survives_reopen() {
     let mut doc = fixture();
     let t = AddedText {
@@ -9848,7 +9870,7 @@ fn added_thai_text_wraps_clusters_and_survives_reopen() {
     assert_eq!(super::added::lines(&narrow), ["กิ่", "กิ่", "กิ่"]);
     update_content(&mut doc, 0, 0, &Content::Text(AddedText { text: "แก้ไข น้ำ".into(), ..t.clone() })).unwrap();
     assert!(!own(&doc, 0).is_empty());
-    let bad = Content::Text(AddedText { text: "ไทย 日".into(), ..t });
+    let bad = Content::Text(AddedText { text: "ไทย 🦄".into(), ..t });
     let before = list_added(&doc);
     assert!(update_content(&mut doc, 0, 0, &bad).is_err());
     assert_eq!(list_added(&doc), before);

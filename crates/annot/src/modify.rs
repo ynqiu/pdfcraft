@@ -28,10 +28,18 @@ pub(crate) fn refuse_foreign_text(doc: &Document, d: &Dict) -> Result<(), AnnotE
     Ok(())
 }
 
-/// Thai typed into a text box (`free_text`) that this build can't draw (it has no Thai face): refused
-/// with what to do, rather than drawn as `?`.
-pub(crate) fn refuse_undrawable_thai(free_text: bool, text: &str) -> Result<(), AnnotError> {
-    match free_text.then(|| pdfcraft_fonts::shaped_text::thai_refusal(text)).flatten() {
+/// Reject new text that needs an unavailable Chinese or Thai glyph before changing the annotation.
+pub(crate) fn check_text_box_glyphs(free_text: bool, text: &str) -> Result<(), AnnotError> {
+    if !free_text {
+        return Ok(());
+    }
+    if let Some(c) = text.chars().find(|&c| pdfcraft_fonts::is_chinese(c) && !pdfcraft_fonts::chinese_has(c)) {
+        return Err(AnnotError::Undrawable(format!(
+            "The bundled Chinese font cannot draw {c} (U+{:04X}). Use a build with a font covering this character.",
+            u32::from(c)
+        )));
+    }
+    match pdfcraft_fonts::shaped_text::thai_refusal(text) {
         Some(why) => Err(AnnotError::Undrawable(why)),
         None => Ok(()),
     }
@@ -301,7 +309,7 @@ pub fn set_contents(doc: &mut Document, page: usize, index: usize, text: &str, m
     let (_, r) = annot_ref(doc, page, index)?;
     let before = annot_dict(doc, r);
     let free_text = before.name(b"Subtype") == Some(b"FreeText");
-    refuse_undrawable_thai(free_text, text)?;
+    check_text_box_glyphs(free_text, text)?;
     let snug = free_text && is_snug(&before);
     // The text keeps the look it is drawn with (`/DA`, or `/DS` where it sets one).
     let style = text_style::text_style(&before, text_style::dr_face(doc, &before));

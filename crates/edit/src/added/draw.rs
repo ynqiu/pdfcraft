@@ -1,11 +1,12 @@
 use super::layout::{
-    Piece, arabic_error, hebrew_error, is_arabic, is_hebrew, is_thai, latin_width, norm, shaped_layout, text_rect, thai_error, wrapped,
+    Piece, arabic_error, chinese_error, hebrew_error, is_arabic, is_hebrew, is_thai, latin_width, norm, shaped_layout, text_rect, thai_error, wrapped,
 };
 use super::types::{AddedText, Align, Family, Ink};
 use super::{
     Content, Dict, Document, EditError, GlyphError, GlyphOutline, Object, PdfString, ShapedScript, align_code, literal, matrix_number, n,
     shaped_glyph, win_ansi,
 };
+use pdfcraft_fonts::is_chinese;
 use pdfcraft_fonts::shaped_text::{self, ShapedFonts};
 
 fn standard_font(t: &AddedText) -> Dict {
@@ -61,7 +62,7 @@ fn placed(t: &AddedText, r: [f64; 4], paragraphs: &[usize], i: usize, w: f64, sp
     (x, tw)
 }
 
-/// Draw a text item that has Arabic, Hebrew or Thai in it. Each line is laid out in display order; their glyphs
+/// Draw a text item that has Arabic, Hebrew, Thai or Chinese in it. Each line is laid out in display order; their glyphs
 /// come from Type 3 fonts drawn from the craft-fonts face's outlines (no font file is embedded),
 /// with a ToUnicode map for copy and search. Other text uses the item's standard font.
 fn draw_shaped(doc: &mut Document, t: &AddedText, taken: &Dict, fonts: &mut Dict, out: &mut Vec<u8>) -> Result<(), EditError> {
@@ -92,6 +93,7 @@ pub(super) fn draw_laid_shaped(
         .map_err(|(e, c)| match c.script {
             ShapedScript::Arabic => arabic_error(e, &c.text),
             ShapedScript::Hebrew => hebrew_error(e, &c.text),
+            ShapedScript::Chinese => chinese_error(e, &c.text),
             ShapedScript::Thai => thai_error(e, &c.text),
             ShapedScript::Latin => EditError::Invalid(pdfcraft_fonts::shaped_text::latin_message(e, &c.text)),
         })?;
@@ -254,14 +256,16 @@ pub(super) struct DrawnItem {
 /// face draws: the text is set in the embedded face, as `doc_create` does. Arabic, Hebrew and
 /// Thai go to their own shaped face (or are drawn as `?` when it's missing), not the Inter face.
 fn needs_inter_face(t: &AddedText) -> bool {
-    t.text.chars().any(|c| !matches!(c, '\n' | '\r') && !pdfcraft_fonts::win_ansi_encodable(c) && !is_arabic(c) && !is_hebrew(c) && !is_thai(c))
+    piece_needs_inter_face(&t.text)
 }
 
 /// Whether a run the shaped layout leaves as a `Piece::Latin` must be drawn with the bundled Inter
 /// face instead of WinAnsi: it holds a character WinAnsi cannot encode that the shaped face does
 /// not shape (Greek or Cyrillic). WinAnsi-encodable and shaped-script runs stay on WinAnsi.
 fn piece_needs_inter_face(s: &str) -> bool {
-    s.chars().any(|c| !matches!(c, '\n' | '\r') && !pdfcraft_fonts::win_ansi_encodable(c) && !is_arabic(c) && !is_hebrew(c) && !is_thai(c))
+    s.chars().any(|c| {
+        !matches!(c, '\n' | '\r') && !pdfcraft_fonts::win_ansi_encodable(c) && !is_arabic(c) && !is_hebrew(c) && !is_thai(c) && !is_chinese(c)
+    })
 }
 
 /// Copy the page's own `PCFull*` fonts into `fonts` before the bundled face is embedded. `embed`
@@ -424,7 +428,7 @@ pub(super) fn draw(doc: &mut Document, c: &Content, view: [f64; 6], taken: &Dict
                 fonts.set(name.clone().into_bytes(), Object::Dict(font));
             }
             let face_or_new = |has: fn(char) -> bool, face: bool| t.text.chars().any(has) && (face || !existing);
-            if t.text.chars().any(is_thai)
+            if t.text.chars().any(|c| is_thai(c) || is_chinese(c))
                 || face_or_new(is_arabic, pdfcraft_fonts::document_arabic_font().is_some())
                 || face_or_new(is_hebrew, pdfcraft_fonts::document_hebrew_font(false).is_some())
             {

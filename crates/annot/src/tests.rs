@@ -2971,19 +2971,19 @@ fn comment_text_the_standard_fonts_cannot_draw_is_kept_and_marked() {
     let mut doc = fixture();
     let mark = |doc: &Document, i: usize| pdfcraft_fonts::undrawn_mark(&list(doc, 0)[i]);
     let mut boxed = new(0, Shape::TextBox { rect: [100.0, 600.0, 300.0, 650.0], font_size: 12.0 });
-    boxed.contents = "签名 Ada".into();
+    boxed.contents = "😀😃 Ada".into();
     let t = add_annotation(&mut doc, &boxed, &meta("t")).unwrap();
-    assert_eq!(text(&list(&doc, 0)[t], b"Contents"), "签名 Ada");
+    assert_eq!(text(&list(&doc, 0)[t], b"Contents"), "😀😃 Ada");
     assert!(ap_content(&doc, &list(&doc, 0)[t]).contains("(?? Ada)"), "{}", ap_content(&doc, &list(&doc, 0)[t]));
-    assert_eq!(mark(&doc, t), Some('签'));
+    assert_eq!(mark(&doc, t), Some('😀'));
     let typed = Shape::Typewriter { rect: [100.0, 700.0, 200.0, 716.0], font_size: 11.0 };
     let f = add_annotation(
         &mut doc,
-        &NewAnnotation { page: 0, style: Style::default_for(&typed), shape: typed, contents: "张三".into(), author: "Ada".into() },
+        &NewAnnotation { page: 0, style: Style::default_for(&typed), shape: typed, contents: "😀😃".into(), author: "Ada".into() },
         &meta("x"),
     )
     .unwrap();
-    assert_eq!(mark(&doc, f), Some('张'));
+    assert_eq!(mark(&doc, f), Some('😀'));
     let stamp =
         Shape::Stamp { rect: [100.0, 100.0, 260.0, 142.0], stamp: StampKind::DynApproved, by: Some("By 张三 at 2:14 pm, Oct 02, 2026".into()) };
     let s = add_annotation(
@@ -2995,18 +2995,18 @@ fn comment_text_the_standard_fonts_cannot_draw_is_kept_and_marked() {
     assert_eq!(mark(&doc, s), Some('张'));
     // Our own `?` appearance is redrawn on a restyle; Western European text clears the mark.
     set_style(&mut doc, 0, t, StyleChange::new(Some([1.0, 0.0, 0.0]), None, None, None), &meta("")).unwrap();
-    assert_eq!(mark(&doc, t), Some('签'));
+    assert_eq!(mark(&doc, t), Some('😀'));
     set_contents(&mut doc, 0, t, "Zürich —\nGenève", &meta("")).unwrap();
     assert_eq!(mark(&doc, t), None);
-    set_contents(&mut doc, 0, t, "签名", &meta("")).unwrap();
-    assert_eq!((text(&list(&doc, 0)[t], b"Contents").as_str(), mark(&doc, t)), ("签名", Some('签')));
-    // A text box another program drew (with a font that has 欢): a restyle keeps that appearance.
+    set_contents(&mut doc, 0, t, "😀😃", &meta("")).unwrap();
+    assert_eq!((text(&list(&doc, 0)[t], b"Contents").as_str(), mark(&doc, t)), ("😀😃", Some('😀')));
+    // A text box another program drew (with a font that has 😀): a restyle keeps that appearance.
     let mut foreign = Dict::new();
     foreign.set(b"Type".to_vec(), Object::name("Annot"));
     foreign.set(b"Subtype".to_vec(), Object::name("FreeText"));
     foreign.set(b"Rect".to_vec(), Object::Array([100.0, 400.0, 300.0, 430.0].iter().map(|v| Object::Real(*v)).collect()));
     foreign.set(b"DA".to_vec(), PdfString::literal(b"0 g /Helv 12 Tf".to_vec()));
-    foreign.set(b"Contents".to_vec(), PdfString::text("欢迎"));
+    foreign.set(b"Contents".to_vec(), PdfString::text("😀😃"));
     let mut drawn = Dict::new();
     drawn.set(b"Type".to_vec(), Object::name("XObject"));
     drawn.set(b"Subtype".to_vec(), Object::name("Form"));
@@ -3023,21 +3023,21 @@ fn comment_text_the_standard_fonts_cannot_draw_is_kept_and_marked() {
     let k = list(&doc, 0).len() - 1;
     let before = list(&doc, 0)[k].clone();
     let err = set_style(&mut doc, 0, k, StyleChange::new(Some([1.0, 0.0, 0.0]), Some(0.4), Some(6.0), None), &meta("")).unwrap_err();
-    assert!(matches!(&err, AnnotError::Undrawable(m) if m.contains("can't redraw") && m.contains("\"欢\" (U+6B22)")), "{err:?}");
+    assert!(matches!(&err, AnnotError::Undrawable(m) if m.contains("can't redraw") && m.contains("\"😀\" (U+1F600)")), "{err:?}");
     assert_eq!(list(&doc, 0)[k], before, "a refused restyle keeps the colour, opacity, width and appearance");
     let err = set_rect(&mut doc, 0, k, [40.0, 40.0, 180.0, 90.0], &meta("")).unwrap_err();
     assert!(matches!(&err, AnnotError::Undrawable(_)), "{err:?}");
     assert_eq!(list(&doc, 0)[k], before, "a refused resize keeps the rectangle");
     // New text from the user is taken (and marked), as for any comment.
-    set_contents(&mut doc, 0, k, "欢迎光临", &meta("")).unwrap();
-    assert_eq!(mark(&doc, k), Some('欢'));
+    set_contents(&mut doc, 0, k, "😀😃🌺🌸", &meta("")).unwrap();
+    assert_eq!(mark(&doc, k), Some('😀'));
     // One without an appearance is shown in the display copy only; drawing it marks it.
     let mut bare = Dict::new();
     bare.set(b"Type".to_vec(), Object::name("Annot"));
     bare.set(b"Subtype".to_vec(), Object::name("FreeText"));
     bare.set(b"Rect".to_vec(), Object::Array([100.0, 300.0, 300.0, 330.0].iter().map(|v| Object::Real(*v)).collect()));
     bare.set(b"DA".to_vec(), PdfString::literal(b"0 g /Helv 12 Tf".to_vec()));
-    bare.set(b"Contents".to_vec(), PdfString::text("欢迎"));
+    bare.set(b"Contents".to_vec(), PdfString::text("😀😃"));
     let b = doc.add(Object::Dict(bare));
     let mut on_page = annots(&doc, page);
     on_page.push(Object::Ref(b));
@@ -3046,10 +3046,83 @@ fn comment_text_the_standard_fonts_cannot_draw_is_kept_and_marked() {
     assert!(shown.get(b).as_dict().unwrap().contains(b"AP"), "displayed anyway");
     assert!(!doc.get(b).as_dict().unwrap().contains(b"AP"), "the document itself is unchanged");
     set_appearance(&mut doc, b).unwrap();
-    assert_eq!(doc.get(b).as_dict().and_then(pdfcraft_fonts::undrawn_mark), Some('欢'));
+    assert_eq!(doc.get(b).as_dict().and_then(pdfcraft_fonts::undrawn_mark), Some('😀'));
     // Kept through a save.
     let doc = reopen(&doc);
-    assert_eq!(text(&list(&doc, 0)[t], b"Contents"), "签名");
+    assert_eq!(text(&list(&doc, 0)[t], b"Contents"), "😀😃");
+}
+
+#[test]
+fn chinese_free_text_embeds_drawable_glyphs_and_survives_editing_and_reopening() {
+    let mut doc = fixture();
+    let shapes = [
+        Shape::TextBox { rect: [40.0, 650.0, 290.0, 695.0], font_size: 18.0 },
+        Shape::Typewriter { rect: [40.0, 560.0, 290.0, 605.0], font_size: 18.0 },
+        Shape::Callout {
+            rect: [140.0, 410.0, 390.0, 455.0],
+            knee: [100.0, 430.0],
+            point: [60.0, 380.0],
+            font_size: 18.0,
+            ending: LineEnding::OpenArrow,
+        },
+    ];
+    let content = "中文批注，PDF 试验。";
+    let covered = content.chars().filter(|&c| pdfcraft_fonts::is_chinese(c)).all(pdfcraft_fonts::chinese_has);
+    let mut indices = Vec::new();
+    for shape in shapes {
+        let mut annotation = new(0, shape);
+        annotation.contents = content.into();
+        if !covered {
+            assert!(matches!(add_annotation(&mut doc, &annotation, &meta("cjk")), Err(AnnotError::Undrawable(_))));
+            continue;
+        }
+        indices.push(add_annotation(&mut doc, &annotation, &meta("cjk")).unwrap());
+    }
+    if !covered {
+        return;
+    }
+    let mut doc = reopen(&doc);
+    for i in &indices {
+        let d = &list(&doc, 0)[*i];
+        assert_eq!(text(d, b"Contents"), content);
+        assert!(pdfcraft_fonts::undrawn_mark(d).is_none());
+        let ap = ap_content(&doc, d);
+        assert!(ap.contains("/PCHan") && ap.contains("PDF") && !ap.contains('?'), "{ap}");
+        let normal = doc.resolve(d.get(b"AP").unwrap());
+        let stream = doc.get(normal.as_dict().unwrap().reference(b"N").unwrap());
+        let Object::Stream(s) = stream.as_ref() else { panic!("expected the appearance stream") };
+        let fonts = s.dict.get(b"Resources").unwrap().as_dict().unwrap().get(b"Font").unwrap().as_dict().unwrap();
+        let font = doc.resolve(fonts.iter().find(|(name, _)| name.starts_with(b"PCHan")).unwrap().1);
+        let font = font.as_dict().unwrap();
+        assert_eq!(font.name(b"Subtype"), Some(b"Type3".as_slice()));
+        let map = doc.resolve(font.get(b"ToUnicode").unwrap());
+        let Object::Stream(map) = map.as_ref() else { panic!("expected the Unicode map") };
+        let map = String::from_utf8(map.decoded().unwrap()).unwrap();
+        for ch in content.chars().filter(|&c| pdfcraft_fonts::is_chinese(c)) {
+            assert!(map.contains(&format!("<{:04X}>", u32::from(ch))), "missing {ch}");
+        }
+        let procs = font.get(b"CharProcs").unwrap().as_dict().unwrap();
+        assert!(procs.iter().all(|(_, p)| matches!(doc.resolve(p).as_ref(), Object::Stream(s) if s.decoded().unwrap().ends_with(b"f\n"))));
+    }
+    let i = indices[0];
+    let (_, r) = annot_ref(&mut doc, 0, i).unwrap();
+    let original = annot_dict(&doc, r);
+    let normal = doc.resolve(original.get(b"AP").unwrap()).as_dict().unwrap().reference(b"N").unwrap();
+    let old = doc.get(normal);
+    let Object::Stream(stream) = old.as_ref() else { panic!("expected a normal appearance") };
+    doc.set(normal, Object::Stream(pdfcraft_cos::Stream::flate(stream.dict.clone(), b"BT /Helv 12 Tf (???) Tj ET")));
+    doc.update_dict(r, |d| pdfcraft_fonts::set_undrawn_mark(d, Some('中'))).unwrap();
+    let shown = with_missing_appearances(&doc).unwrap();
+    assert!(pdfcraft_fonts::undrawn_mark(&list(&shown, 0)[i]).is_none());
+    assert!(ap_content(&shown, &list(&shown, 0)[i]).contains("/PCHan"));
+    assert!(ap_content(&doc, &list(&doc, 0)[i]).contains("(???)"));
+    assert_eq!(pdfcraft_fonts::undrawn_mark(&list(&doc, 0)[i]), Some('中'));
+    set_contents(&mut doc, 0, i, "修改后的中文", &meta("edited")).unwrap();
+    let saved = reopen(&doc);
+    let d = &list(&saved, 0)[i];
+    assert_eq!(text(d, b"Contents"), "修改后的中文");
+    assert!(pdfcraft_fonts::undrawn_mark(d).is_none());
+    assert!(!ap_content(&saved, d).contains('?'));
 }
 
 /// Content edits rebuild the display copy on every commit but leave annotations alone: the
