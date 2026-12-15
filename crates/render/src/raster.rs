@@ -94,6 +94,8 @@ pub struct RenderConfig {
     /// viewer and preview rasters: exports, printing and OCR render without it, so nothing drawn with an
     /// installed font is saved or printed (licences.md; docs/development.md "Fonts and attribution").
     pub system_fonts: bool,
+    /// Slightly thicken filled outline text when reading a page on screen.
+    pub screen_text_weight: bool,
     /// The render is output for printing (print as image): the configuration's auto state for
     /// the View event (ISO 32000-2 §8.11.4.4) is not applied, since printing is not viewing.
     pub for_print: bool,
@@ -114,7 +116,7 @@ impl RenderConfig {
     /// (licences.md; docs/development.md "Fonts and attribution").
     #[must_use]
     pub fn on_screen(self) -> Self {
-        Self { system_fonts: true, ..self }
+        Self { system_fonts: true, screen_text_weight: cfg!(target_os = "macos"), ..self }
     }
 
     /// Build interpreter settings with layer and comment preferences and a font resolver that
@@ -492,7 +494,8 @@ fn render_page<'a>(
         preview_settings.preview = req.preview;
         // A print preview shows what prints, and printing is not the View event.
         preview_settings.view_auto_state &= req.tag & PRINT_TAG == 0;
-        shared_raster::render_into(page, cache, &preview_settings, &options, pixels.bytes_mut()).map_err(|error| match error {
+        let cache = cache.with_screen_text_weight(config.screen_text_weight && !print && !config.for_print);
+        shared_raster::render_into(page, &cache, &preview_settings, &options, pixels.bytes_mut()).map_err(|error| match error {
             shared_raster::Error::BackendPanic => (format!("renderer crashed on page {}", req.page.saturating_add(1)), true),
             other => (other.to_string(), false),
         })?;

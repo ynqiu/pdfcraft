@@ -1,5 +1,12 @@
 # Vendored crates
 
+## hayro
+
+The reader uses the hayro rasterizer from `storytold/craft-libs` at
+`9888a585552d872ec94734daf064f96a0a25c41e`, with an opt-in adjustment to
+filled glyph outlines for on-screen reading. Rebase this patch when updating
+the framework pin. The original MIT and Apache licenses are in `hayro/`.
+
 ## edit-session
 
 Document Properties uses the dependency-free draft state machine from

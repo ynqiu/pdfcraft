@@ -8524,6 +8524,48 @@ fn tiles_match_full_render() {
     }
 }
 
+/// The upper half has regular serif text. The lower half contains vector art,
+/// an image, stroke-only and invisible text, and text painted by an annotation.
+#[test]
+fn screen_text_weight_is_limited_to_filled_page_glyphs() {
+    let pdf = Arc::new(pdfcraft_testkit::Pdf::new()
+        .obj("<< /Type /Catalog /Pages 2 0 R >>")
+        .obj("<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+        .obj("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 220 100] /Contents 4 0 R /Annots [7 0 R] /Resources << /Font << /F 5 0 R >> /XObject << /Im 6 0 R >> >> >>")
+        .stream("", b"BT /F 12 Tf 10 74 Td (Fine serifs in reading text) Tj ET
+            1 1 0 rg 5 8 70 15 re f 0 G 0.5 w 5 8 m 75 24 l S
+            q 12 0 0 12 80 8 cm /Im Do Q
+            BT /F 12 Tf 100 12 Td 1 Tr (Stroke) Tj 3 Tr (Hidden) Tj ET")
+        .obj("<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>")
+        .stream("/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8", [80, 100, 120])
+        .obj("<< /Type /Annot /Subtype /FreeText /Rect [145 5 210 27] /F 4 /AP << /N 8 0 R >> >>")
+        .stream("/Type /XObject /Subtype /Form /BBox [0 0 65 22] /Resources << /Font << /F 5 0 R >> >>",
+            b"BT /F 12 Tf 1 5 Td (Fine serifs) Tj ET")
+        .build());
+    let normal = RenderConfig::default();
+    let screen = RenderConfig { screen_text_weight: true, ..normal.clone() };
+    let render = |config: &RenderConfig, req| {
+        let page = PageRenderer::new(pdf.clone(), config.clone()).render(req);
+        assert!(page.error.is_none(), "{:?}", page.error);
+        page
+    };
+    for scale in [1.0, 2.0, 4.0] {
+        let req = RenderRequest { scale, ..Default::default() };
+        let off = render(&normal, req);
+        let on = render(&screen, req);
+        let middle = off.rgba.len() / 2;
+        let ink = |bytes: &[u8]| bytes.chunks_exact(4).map(|px| u64::from(255 - px[0])).sum::<u64>();
+        let before = ink(&off.rgba[..middle]);
+        let after = ink(&on.rgba[..middle]);
+        assert!(after > before * 102 / 100 && after < before * 125 / 100, "scale={scale}: {before} -> {after}");
+        assert_eq!(off.rgba[middle..], on.rgba[middle..], "art and annotations");
+        assert_eq!(off.rgba, render(&screen, RenderRequest { tag: PRINT_TAG, ..req }).rgba);
+        assert_eq!(off.rgba, render(&RenderConfig { for_print: true, ..screen.clone() }, req).rgba);
+    }
+    let text = RenderRequest { kind: RequestKind::Text, scale: 1.0, ..Default::default() };
+    assert_eq!(render(&normal, text).text.unwrap(), render(&screen, text).text.unwrap());
+}
+
 /// White-on-black: the page clears black, the black filled rectangle maps to the text colour,
 /// and the image's pixels are byte-identical to the plain render — photos never pass through
 /// the mapping, not even its white quadrant, which would map to black if they did.
