@@ -1,4 +1,5 @@
 //! The toolbar: a tool rail in the dock, with a searchable drawer that edits which commands sit on it.
+use craft::behavior::overlay::Side;
 use craft::behavior::{DockSide, IconId};
 use craft::keymap::CommandRef;
 use craft::theme::Srgba;
@@ -260,7 +261,9 @@ pub(crate) fn show_rail(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
 fn show_rail_over(app: &mut PdfCraftApp, ui: &mut egui::Ui, toolbar: &Tracked<Vec<ToolSlot<String>>>, last_used: &Tracked<LastUsed<String>>) {
     let current = current_tool(app);
     let editing = app.hotbar.drawer_open;
+    let opens = if crate::side_panels::top_editing_layout(app) { Side::Below } else { Side::End };
     let mut rail = ToolRail::new(tl!("Toolbar").to_string(), toolbar, &current, last_used)
+        .opens(opens)
         .edit_toolbar(tl!("Edit toolbar").to_string())
         .edit_icon(IconId::new("settings"));
     if editing {
@@ -280,6 +283,7 @@ fn show_rail_over(app: &mut PdfCraftApp, ui: &mut egui::Ui, toolbar: &Tracked<Ve
     let groups = drawer_groups();
     let toolbar: &[ToolSlot<String>] = toolbar;
     let mut drawer = ToolbarDrawer::new(output.response.rect, &groups, toolbar, output.dropped)
+        .opens(opens)
         .kind(DrawerKind::Searchable)
         // A tool held only inside a group stays draggable, so it can get a slot of its own (L-323).
         .grouped_tools_drag();

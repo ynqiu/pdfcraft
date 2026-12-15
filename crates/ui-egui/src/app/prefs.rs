@@ -260,8 +260,12 @@ impl PdfCraftApp {
             javascript: Some(self.session.javascript()),
         };
         // PLAN: assumed app fields `dock`, `rail_side`, `recent_view`, `recent_sort` (chrome-w13, chrome-w16)
-        let dock =
-            settings::Dock { dock: json_text(&*self.dock), rail_side: name_of(&self.rail_side), rail_controls_top: Some(self.rail_controls_top) };
+        let dock = settings::Dock {
+            dock: json_text(&*self.dock),
+            rail_side: name_of(&self.rail_side),
+            rail_controls_top: Some(self.rail_controls_top),
+            page_toolbar_layout: self.desktop_toolbar_layout.then_some(true),
+        };
         let recent = settings::Recent {
             recent: json_text(&self.recent.iter().take(self.recent_limit).collect::<Vec<_>>()),
             recent_limit: u32::try_from(self.recent_limit).ok(),
@@ -306,6 +310,9 @@ impl PdfCraftApp {
         }
         if let Some(mut workspace) = parsed(&s.dock).and_then(|v| serde_json::from_value(v).ok()) {
             crate::side_panels::restore(&mut workspace, self.rail_side);
+            if self.desktop_toolbar_layout && s.page_toolbar_layout != Some(true) {
+                crate::side_panels::move_editing_to_page_top(&mut workspace);
+            }
             std::sync::Arc::make_mut(&mut self.dock).replace(workspace);
         }
         if let Some(top) = s.rail_controls_top {

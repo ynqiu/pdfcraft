@@ -211,6 +211,59 @@ pub fn default_workspace(rail_side: DockSide) -> Workspace<PanelId> {
     Workspace::new(Layout::new(Some(root), vec![floating]))
 }
 
+/// The desktop reader's initial layout. The embedding host can still choose the floating toolbar.
+pub(crate) fn desktop_workspace(rail: DockSide) -> Workspace<PanelId> {
+    let mut workspace = default_workspace(rail);
+    move_editing_to_page_top(&mut workspace);
+    workspace
+}
+
+/// Move only the toolbar, relative to the document so open inspectors keep their own columns.
+pub(crate) fn move_editing_to_page_top(workspace: &mut Workspace<PanelId>) {
+    if toolbar_above_document(workspace) {
+        return;
+    }
+    let toolbar = PanelId::Toolbar;
+    if workspace.layout().contains(&toolbar) {
+        let _ = dock_toolbar_on_top(workspace);
+    } else if workspace.hidden().iter().any(|(panel, _)| *panel == toolbar) {
+        // Replace the restore location without opening a toolbar the reader explicitly closed.
+        let mut restored = workspace.clone();
+        if set_shown(&mut restored, toolbar, true).is_ok()
+            && dock_toolbar_on_top(&mut restored).is_ok()
+            && set_shown(&mut restored, toolbar, false).is_ok()
+        {
+            workspace.replace(restored);
+        }
+    }
+}
+
+fn dock_toolbar_on_top(workspace: &mut Workspace<PanelId>) -> Result<(), DockError> {
+    let action = Action::move_beside(PanelId::Toolbar, PanelId::Document, DockPlacement::Split(DockSide::Top));
+    workspace.apply(action, false, toolbar_restore_permissions).map(drop)
+}
+
+fn toolbar_restore_permissions(panel: &PanelId) -> Permissions {
+    // Only this placement of the editing toolbar may split the otherwise protected page frame.
+    if *panel == PanelId::Document { permissions(panel).accepts_splits(true) } else { permissions(panel) }
+}
+
+fn toolbar_above_document(workspace: &Workspace<PanelId>) -> bool {
+    let layout = workspace.layout();
+    let (Some(PanelPlace::Node(tool)), Some(PanelPlace::Node(doc))) = (layout.place(&PanelId::Toolbar), layout.place(&PanelId::Document)) else {
+        return workspace.hidden().iter().any(|(panel, location)| {
+            *panel == PanelId::Toolbar && location.anchor == Some(PanelId::Document) && location.placement == DockPlacement::Split(DockSide::Top)
+        });
+    };
+    let Some((&false, parent)) = tool.split_last() else { return false };
+    doc.strip_prefix(parent).and_then(|tail| tail.first()) == Some(&true)
+        && matches!(layout.root.as_ref().and_then(|root| node_at(root, parent)), Some(Node::Split { axis: Axis::Y, .. }))
+}
+
+pub(crate) fn top_editing_layout(app: &PdfCraftApp) -> bool {
+    app.desktop_toolbar_layout && !app.hidden_interface().toolbar && toolbar_above_document(&app.dock)
+}
+
 /// Add registered panels introduced since this layout was saved, preserving the reader's arrangement.
 pub(crate) fn restore(workspace: &mut Workspace<PanelId>, rail: DockSide) {
     workspace.reconcile(|_| true, permissions, &default_workspace(rail));
@@ -547,13 +600,33 @@ fn refresh_specs(app: &mut PdfCraftApp, ui: &Ui) {
     {
         // A top/bottom edge drop starts with a quarter of the page. Cap that frame at the
         // height of the wrapped tools, footer and grip, including for already saved layouts.
-        let width = app.hotbar.layout_width.unwrap_or(ui.available_width()).max(1.0);
         let sizes = DockSizes::of_scope(ui);
+        let width =
+            if top_editing_layout(app) { page_toolbar_width(app, &sizes) } else { app.hotbar.layout_width.unwrap_or(ui.available_width()).max(1.0) };
         let measured = crate::hotbar::measure_rail(app, ui, width);
         specs.toolbar_body_height = Some((measured + sizes.grip - sizes.strip).max(0.0));
     }
     if *app.dock_specs != specs {
         *app.dock_specs = specs;
+    }
+}
+
+/// A full row of the user's tool groups and the customization button.
+fn page_toolbar_width(app: &PdfCraftApp, sizes: &DockSizes) -> f32 {
+    DockGrid::rail(crate::hotbar::rail_cells(app) + 1).resolved(sizes).width(u16::MAX)
+}
+
+fn page_toolbar(app: &mut PdfCraftApp, ui: &mut Ui, rect: egui::Rect) {
+    let width = page_toolbar_width(app, &DockSizes::of_scope(ui));
+    let mut draw = |ui: &mut Ui| {
+        let start = ui.next_widget_position() + egui::vec2(((rect.width() - width) * 0.5).max(0.0), 0.0);
+        let bounds = egui::Rect::from_min_size(start, egui::vec2(width, rect.height()));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(bounds), |ui| crate::hotbar::show_rail(app, ui));
+    };
+    if width > rect.width() {
+        egui::ScrollArea::horizontal().id_salt("page-tools").auto_shrink([false, true]).show(ui, draw);
+    } else {
+        draw(ui);
     }
 }
 
@@ -591,8 +664,15 @@ impl DockPanels<PanelId> for Panels<'_> {
 
     fn group_view(&mut self, panels: &[PanelId], _active: usize, ui: &mut Ui, at: GroupAt, _cx: &mut BodyCx<'_>) -> Option<f32> {
         match at {
-            GroupAt::Measure(width) if panels.contains(&PanelId::Toolbar) => Some(crate::hotbar::measure_rail(self.app, ui, width)),
+            GroupAt::Measure(width) if panels.contains(&PanelId::Toolbar) => {
+                let width = if top_editing_layout(self.app) { page_toolbar_width(self.app, &DockSizes::of_scope(ui)) } else { width };
+                Some(crate::hotbar::measure_rail(self.app, ui, width))
+            }
             GroupAt::Show(rect) if panels.contains(&PanelId::Toolbar) => {
+                if top_editing_layout(self.app) {
+                    page_toolbar(self.app, ui, rect);
+                    return Some(rect.height());
+                }
                 if self.app.hotbar.layout_width != Some(rect.width()) {
                     self.app.hotbar.layout_width = Some(rect.width());
                     ui.ctx().request_repaint();
@@ -720,7 +800,8 @@ pub fn dock(app: &mut PdfCraftApp, ui: &mut Ui) {
     let bare = app.full_screen_document() || app.hidden_interface().window_ui;
     let organizing = app.active_ids().and_then(|(index, _)| app.views.get(index)).is_some_and(|view| view.organize);
     let toolbar = active && !app.hotbar_hidden() && !organizing && !expanded;
-    let anchor = rail_anchor(app);
+    let page_toolbar = top_editing_layout(app);
+    let anchor = if page_toolbar { None } else { rail_anchor(app) };
     keep_toolbar_in_the_margin(app);
     fit_tools_to_window(app, ui);
     if toolbar {
@@ -747,7 +828,7 @@ pub fn dock(app: &mut PdfCraftApp, ui: &mut Ui) {
         PanelId::Toolbar => toolbar,
         _ if bare => false,
         PanelId::Tools => (!read || matches!(app.left, LeftPanel::Navigation(_))) && !expanded,
-        _ => active && !expanded && listed(panel),
+        _ => active && !expanded && listed(panel) && (!page_toolbar || workspace.layout().panel_state(panel) == PanelState::Front),
     };
     // A reset places the toolbar by the page's edge on a pass that shows the toolbar and the Tools pane: a document that
     // hides the window controls hides the pane and the rail, and the toolbar would be placed over the pane once F8
@@ -766,7 +847,7 @@ pub fn dock(app: &mut PdfCraftApp, ui: &mut Ui) {
     // panel docked, and a click on the open panel's icon closes it.
     let config = DockConfig::default()
         .native_windows(false)
-        .iconic_mode(IconicMode::Rail)
+        .iconic_mode(if page_toolbar { IconicMode::Flyouts } else { IconicMode::Rail })
         .titled_headers(true)
         .tab_close_buttons(true)
         .floating_grip(true)
@@ -841,6 +922,14 @@ fn show_panel(app: &mut PdfCraftApp, panel: PanelId, visible: bool) -> Result<()
 /// back to its recorded place first.
 fn set_shown(workspace: &mut Workspace<PanelId>, panel: PanelId, visible: bool) -> Result<(), DockError> {
     let fallback = (panel != PanelId::Toolbar && workspace.layout().contains(&PanelId::Toolbar)).then_some(PanelId::Toolbar);
+    if panel == PanelId::Toolbar && toolbar_above_document(workspace) {
+        workspace.set_visible(panel, visible, fallback, false, toolbar_restore_permissions)?;
+        if visible && !toolbar_above_document(workspace) {
+            // Restoring a frame from its surviving sibling can reverse the two halves of the split.
+            dock_toolbar_on_top(workspace)?;
+        }
+        return Ok(());
+    }
     if panel.side().is_none() {
         return workspace.set_visible(panel, visible, fallback, false, permissions);
     }
@@ -884,13 +973,19 @@ fn move_to_edge(app: &mut PdfCraftApp, panel: PanelId, edge: DockEdge) -> Result
     } else {
         edge_target(&app.dock, edge)
     };
-    Arc::make_mut(&mut app.dock).apply(Action::move_column(panel, to), false, permissions).map(drop).map_err(|_| refused())
+    let action = if matches!(app.dock.layout().place(&panel), Some(PanelPlace::Node(_))) {
+        Action::move_panel(panel, to)
+    } else {
+        Action::move_column(panel, to)
+    };
+    Arc::make_mut(&mut app.dock).apply(action, false, permissions).map(drop).map_err(|_| refused())
 }
 
 /// Puts the rail, and the side panels that share its edge, on `side`.
 pub(crate) fn set_rail_side(app: &mut PdfCraftApp, side: DockSide) -> Result<(), String> {
     let edge = rail_edge(side);
-    for panel in [PanelId::Toolbar].into_iter().chain(SIDE.iter().copied()) {
+    let toolbar = (!toolbar_above_document(&app.dock)).then_some(PanelId::Toolbar);
+    for panel in toolbar.into_iter().chain(SIDE.iter().copied()) {
         if app.dock.layout().contains(&panel) {
             move_to_edge(app, panel, edge)?;
         }
@@ -951,8 +1046,9 @@ fn edge_param(value: &str, key: &str) -> Result<DockEdge, String> {
 /// dragging a divider or by `ui.dock.apply`.
 pub fn command(app: &mut PdfCraftApp, reset: bool, params: &Value) -> Result<Value, String> {
     if reset {
-        Arc::make_mut(&mut app.dock).replace(default_workspace(app.rail_side));
-        app.place_toolbar = true;
+        let workspace = if app.desktop_toolbar_layout { desktop_workspace(app.rail_side) } else { default_workspace(app.rail_side) };
+        Arc::make_mut(&mut app.dock).replace(workspace);
+        app.place_toolbar = !app.desktop_toolbar_layout;
         return Ok(json!({ "side_panels": state(app) }));
     }
     if params.get("width").is_some_and(|width| !width.is_null()) {
@@ -1244,6 +1340,34 @@ mod tests {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn desktop_migrates_the_old_toolbar_once_preserving_visibility_and_later_placements() {
+        for visible in [false, true] {
+            let mut app = PdfCraftApp::for_unit_tests();
+            move_to_edge(&mut app, PanelId::Toolbar, DockEdge::End).unwrap();
+            show_panel(&mut app, PanelId::Toolbar, visible).unwrap();
+            show_panel(&mut app, PanelId::Bookmarks, true).unwrap();
+            let old = app.settings_snapshot();
+            app.desktop_toolbar_layout = true;
+            app.apply_settings(&old);
+            assert_eq!(open_side(&app.dock), Some(PanelId::Bookmarks));
+            assert_eq!(app.dock.layout().contains(&PanelId::Toolbar), visible);
+            assert!(top_editing_layout(&app));
+            show_panel(&mut app, PanelId::Toolbar, false).unwrap();
+            show_panel(&mut app, PanelId::Toolbar, true).unwrap();
+            assert!(top_editing_layout(&app), "showing the toolbar restores it above the page");
+            set_rail_side(&mut app, DockSide::Start).unwrap();
+            assert!(top_editing_layout(&app), "moving the side panels leaves the editing tools above the page");
+            move_to_edge(&mut app, PanelId::Toolbar, DockEdge::End).unwrap();
+            let saved = app.settings_snapshot();
+            app.apply_settings(&saved);
+            assert_eq!(edge_of(&app.dock, PanelId::Toolbar), Some(DockEdge::End));
+            command(&mut app, true, &json!({})).unwrap();
+            assert!(top_editing_layout(&app), "resetting the desktop workspace restores the page toolbar");
+        }
+    }
+
     #[test]
     fn saved_navigation_rails_gain_room_for_decimal_zoom_and_keep_explicit_widths() {
         for side in [DockSide::Start, DockSide::End] {
@@ -1411,6 +1535,26 @@ mod tests {
 
     fn toolbar_x(h: &Harness<'static, PdfCraftApp>) -> f32 {
         h.state().dock.layout().floating.iter().find(|window| window.contains(&PanelId::Toolbar)).map_or(f32::NAN, |window| window.rect.min.x)
+    }
+
+    #[test]
+    fn page_toolbar_centers_one_compact_row_above_the_document() {
+        let mut h = harness(|app| {
+            app.desktop_toolbar_layout = true;
+            command(app, true, &json!({})).unwrap();
+            let bytes = app.session.create_blank(300.0, 400.0, 1).unwrap();
+            app.open_bytes(&egui::Context::default(), "blank.pdf", None, bytes.as_ref().clone()).unwrap();
+        });
+        for panel_open in [false, true] {
+            show_panel(h.state_mut(), PanelId::Bookmarks, panel_open).unwrap();
+            h.run_steps(5);
+            let button = |label| h.get_by_role_and_label(egui::accesskit::Role::Button, label).rect();
+            let (select, edit) = (button("Select"), button("Edit toolbar"));
+            let viewport = h.state().views[0].viewport_rect();
+            assert!(select.right() < edit.left() && select.y_range().contains(edit.center().y), "first and last tools share a row");
+            assert!((select.union(edit).center().x - viewport.center().x).abs() < select.width(), "tools stay centered on the document");
+            assert!(select.bottom() <= viewport.top() && viewport.top() - select.bottom() < select.height(), "page follows the controls");
+        }
     }
 
     /// A reset in a mirrored dock, whose start edge is on the right, leaves the toolbar where the default arrangement

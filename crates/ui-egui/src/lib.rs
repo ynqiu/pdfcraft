@@ -262,6 +262,8 @@ pub struct PdfCraftApp {
     /// Where the side panels are docked, their sizes and which are open. One `Arc` across frames: the dock area keys
     /// what it derives on the workspace's revision, so edits go through `Arc::make_mut`.
     pub dock: std::sync::Arc<craft::behavior::dock::Workspace<side_panels::PanelId>>,
+    /// The macOS reader opens and resets to a toolbar above the page. Embedding hosts choose their own workspace.
+    pub(crate) desktop_toolbar_layout: bool,
     /// The app-scope command states the runtime reads, written each frame only when a command's state changed.
     pub(crate) command_states: craft::ui::contract::Tracked<craft::ui::runtime::commands::CommandStates>,
     /// What the dock reads of the panels' specs, refreshed before each dock pass.

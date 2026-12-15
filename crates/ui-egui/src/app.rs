@@ -186,6 +186,11 @@ impl PdfCraftApp {
         let files = crate::confined_files::ConfinedFiles::new(Arc::new(files));
         let host = Host::builder(APP_INFO).files(Arc::new(files)).i18n(i18n::host_catalogs()).build();
         let mut app = Self::with_host(Arc::new(host), services);
+        #[cfg(target_os = "macos")]
+        {
+            app.desktop_toolbar_layout = true;
+            app.dock = Arc::new(side_panels::desktop_workspace(app.rail_side));
+        }
         app.file_panels = Some(panels);
         app
     }
@@ -289,6 +294,7 @@ impl PdfCraftApp {
             shortcuts: None,
             panes: Default::default(),
             dock: std::sync::Arc::new(side_panels::default_workspace(craft::behavior::DockSide::End)),
+            desktop_toolbar_layout: false,
             dock_specs: Default::default(),
             dock_shown: Default::default(),
             command_states: Default::default(),

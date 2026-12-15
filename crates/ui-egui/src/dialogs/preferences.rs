@@ -564,8 +564,12 @@ fn side_table<'a>() -> Table<'a, bool> {
 
 /// Where the view controls (page number, page stepping, zoom, page display) sit: in the rail, or in a bar above the
 /// document.
-fn controls_table<'a>() -> Table<'a, bool> {
-    vec![(false, "rail", tl!("In the rail")), (true, "top", tl!("In a bar at the top"))]
+fn controls_table<'a>(page_toolbar: bool) -> Table<'a, bool> {
+    if page_toolbar {
+        vec![(false, "rail", tl!("Compact header")), (true, "top", tl!("Separate navigation row"))]
+    } else {
+        vec![(false, "rail", tl!("In the rail")), (true, "top", tl!("In a bar at the top"))]
+    }
 }
 
 fn animation_table<'a>() -> Table<'a, MotionChoice> {
@@ -677,7 +681,9 @@ impl PreferencesModel for Prefs<'_> {
             ("general.scale", PrefValue::Choice(id)) => d.ui_scale = id.parse::<u16>().ok().map(|p| f32::from(p) / 100.0),
             ("general.tools_side", PrefValue::Choice(id)) => d.tools_right = lookup(&side_table(), &id).unwrap_or(d.tools_right),
             ("general.rail_side", PrefValue::Choice(id)) => d.rail_right = lookup(&side_table(), &id).unwrap_or(d.rail_right),
-            ("general.rail_controls", PrefValue::Choice(id)) => d.controls_top = lookup(&controls_table(), &id).unwrap_or(d.controls_top),
+            ("general.rail_controls", PrefValue::Choice(id)) => {
+                d.controls_top = lookup(&controls_table(crate::side_panels::top_editing_layout(self.app)), &id).unwrap_or(d.controls_top)
+            }
             ("general.animation", PrefValue::Choice(id)) => d.animation = lookup(&animation_table(), &id).unwrap_or(d.animation),
             ("general.reopen", PrefValue::Bool(v)) => d.reopen_last_session = v,
             ("general.restore_view", PrefValue::Bool(v)) => d.restore_last_view = v,
@@ -921,7 +927,10 @@ impl PreferencesDraft for Prefs<'_> {
         i18n::set_current(Lang::from_pref(&self.app.language));
         self.app.ui_scale = d.ui_scale;
         crate::side_panels::set_tools_on_right(self.app, d.tools_right)?;
-        crate::side_panels::set_rail_side(self.app, if d.rail_right { DockSide::End } else { DockSide::Start })?;
+        let rail_side = if d.rail_right { DockSide::End } else { DockSide::Start };
+        if self.app.rail_side != rail_side {
+            crate::side_panels::set_rail_side(self.app, rail_side)?;
+        }
         self.app.rail_controls_top = d.controls_top;
         self.app.animation_effects = d.animation;
         self.app.reopen_last_session = d.reopen_last_session;
@@ -1003,12 +1012,15 @@ impl Prefs<'_> {
         let scale = d.ui_scale.map_or(AUTO_ID, |f| {
             t.scale_ids.iter().find(|(id, _)| id.parse::<u32>().is_ok_and(|p| p == ui_scale::percent(f))).map_or(AUTO_ID, |(id, _)| id.as_str())
         });
+        let page_toolbar = crate::side_panels::top_editing_layout(self.app);
+        let panels_side = if page_toolbar { tl!("Open side panels on") } else { tl!("Navigation rail side") };
+        let navigation = if page_toolbar { tl!("Page number and zoom") } else { tl!("Page navigation controls") };
         let mut rows = vec![
             RowSpec::new("general.language", tl!("Interface language"), RowKind::choice(language, languages)),
             RowSpec::new("general.scale", tl!("Interface size"), RowKind::choice(scale, scales)).help(&t.scale_help),
             choice_row("general.tools_side", tl!("Tools panel side"), d.tools_right, &side_table()),
-            choice_row("general.rail_side", tl!("Navigation rail side"), d.rail_right, &side_table()),
-            choice_row("general.rail_controls", tl!("Page navigation controls"), d.controls_top, &controls_table()),
+            choice_row("general.rail_side", panels_side, d.rail_right, &side_table()),
+            choice_row("general.rail_controls", navigation, d.controls_top, &controls_table(page_toolbar)),
             choice_row("general.animation", tl!("Animation effects"), d.animation, &animation_table()),
         ];
         #[cfg(not(target_arch = "wasm32"))]
