@@ -21,7 +21,7 @@ use craft::ui::docking::{DockConfig, DockGrid, DockPanels, DockSizes, GroupAt, H
 use craft::ui::menu::PanelRow;
 use craft::ui::patterns::dock::DockArea;
 use craft::ui::primitives::IconSpec;
-use craft::ui::runtime::env::Env;
+use craft::ui::runtime::env::{Env, in_room};
 use egui::Ui;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -594,15 +594,15 @@ impl PanelSpecs<PanelId> for DockSpecs {
 fn refresh_specs(app: &mut PdfCraftApp, ui: &Ui) {
     let mut specs = DockSpecs::of(app);
     let layout = app.dock.layout();
-    if let Some(PanelPlace::Node(path)) = layout.place(&PanelId::Toolbar)
+    if !top_editing_layout(app)
+        && let Some(PanelPlace::Node(path)) = layout.place(&PanelId::Toolbar)
         && let Some((_, parent)) = path.split_last()
         && let Some(Node::Split { axis: Axis::Y, .. }) = layout.root.as_ref().and_then(|root| node_at(root, parent))
     {
         // A top/bottom edge drop starts with a quarter of the page. Cap that frame at the
         // height of the wrapped tools, footer and grip, including for already saved layouts.
         let sizes = DockSizes::of_scope(ui);
-        let width =
-            if top_editing_layout(app) { page_toolbar_width(app, &sizes) } else { app.hotbar.layout_width.unwrap_or(ui.available_width()).max(1.0) };
+        let width = app.hotbar.layout_width.unwrap_or(ui.available_width()).max(1.0);
         let measured = crate::hotbar::measure_rail(app, ui, width);
         specs.toolbar_body_height = Some((measured + sizes.grip - sizes.strip).max(0.0));
     }
@@ -616,11 +616,12 @@ fn page_toolbar_width(app: &PdfCraftApp, sizes: &DockSizes) -> f32 {
     DockGrid::rail(crate::hotbar::rail_cells(app) + 1).resolved(sizes).width(u16::MAX)
 }
 
-fn page_toolbar(app: &mut PdfCraftApp, ui: &mut Ui, rect: egui::Rect) {
-    let width = page_toolbar_width(app, &DockSizes::of_scope(ui));
+fn page_toolbar(app: &mut PdfCraftApp, ui: &mut Ui, rect: egui::Rect, width: f32, trim: f32) {
+    let tokens = &Env::of(ui).tokens;
+    ui.painter().rect_filled(rect, 0.0, craft::ui::style::rgba_color(tokens.color.surface.chrome));
     let mut draw = |ui: &mut Ui| {
-        let start = ui.next_widget_position() + egui::vec2(((rect.width() - width) * 0.5).max(0.0), 0.0);
-        let bounds = egui::Rect::from_min_size(start, egui::vec2(width, rect.height()));
+        let start = ui.available_rect_before_wrap().left_top() + egui::vec2(((rect.width() - width) * 0.5).max(0.0), -trim);
+        let bounds = egui::Rect::from_min_size(start, egui::vec2(width, rect.height() + 2.0 * trim));
         ui.scope_builder(egui::UiBuilder::new().max_rect(bounds), |ui| crate::hotbar::show_rail(app, ui));
     };
     if width > rect.width() {
@@ -633,6 +634,7 @@ fn page_toolbar(app: &mut PdfCraftApp, ui: &mut Ui, rect: egui::Rect) {
 /// The dock's panels over the app in one pass.
 struct Panels<'a> {
     app: &'a mut PdfCraftApp,
+    page_tools: bool,
 }
 
 impl DockPanels<PanelId> for Panels<'_> {
@@ -664,15 +666,8 @@ impl DockPanels<PanelId> for Panels<'_> {
 
     fn group_view(&mut self, panels: &[PanelId], _active: usize, ui: &mut Ui, at: GroupAt, _cx: &mut BodyCx<'_>) -> Option<f32> {
         match at {
-            GroupAt::Measure(width) if panels.contains(&PanelId::Toolbar) => {
-                let width = if top_editing_layout(self.app) { page_toolbar_width(self.app, &DockSizes::of_scope(ui)) } else { width };
-                Some(crate::hotbar::measure_rail(self.app, ui, width))
-            }
+            GroupAt::Measure(width) if panels.contains(&PanelId::Toolbar) => Some(crate::hotbar::measure_rail(self.app, ui, width)),
             GroupAt::Show(rect) if panels.contains(&PanelId::Toolbar) => {
-                if top_editing_layout(self.app) {
-                    page_toolbar(self.app, ui, rect);
-                    return Some(rect.height());
-                }
                 if self.app.hotbar.layout_width != Some(rect.width()) {
                     self.app.hotbar.layout_width = Some(rect.width());
                     ui.ctx().request_repaint();
@@ -681,7 +676,24 @@ impl DockPanels<PanelId> for Panels<'_> {
                 Some(rect.height())
             }
             GroupAt::Show(rect) if panels.contains(&PanelId::Document) => {
-                document_view(self.app, ui, rect);
+                if self.page_tools {
+                    let env = Env::of(ui);
+                    let width = page_toolbar_width(self.app, &DockSizes::of_scope(ui));
+                    let inset = env.tokens.space.gap.tight;
+                    let trim = (env.tokens.space.pad.control - inset).max(0.0);
+                    let height = if crate::hotbar::has_tool_options(self.app) {
+                        crate::hotbar::measure_rail(self.app, ui, width) - 2.0 * trim
+                    } else {
+                        env.tokens.size.rail.button + 2.0 * inset
+                    };
+                    // Keep the saved dock placement for hide/show and re-docking, but omit its grip and splitter
+                    // from the reader's page. Only an active tool with options needs more than one row.
+                    let (bar, page) = rect.split_top_bottom_at_y(rect.top() + height.clamp(0.0, rect.height()));
+                    in_room(ui, bar, |ui| page_toolbar(self.app, ui, bar, width, trim));
+                    in_room(ui, page, |ui| document_view(self.app, ui, page));
+                } else {
+                    document_view(self.app, ui, rect);
+                }
                 Some(rect.height())
             }
             _ => None,
@@ -825,7 +837,7 @@ pub fn dock(app: &mut PdfCraftApp, ui: &mut Ui) {
     // hides it (`hotbar_hidden`), and so does the expanded All tools view, which takes the pages' place.
     let shown = |panel: &PanelId| match panel {
         PanelId::Document => true,
-        PanelId::Toolbar => toolbar,
+        PanelId::Toolbar => toolbar && !page_toolbar,
         _ if bare => false,
         PanelId::Tools => (!read || matches!(app.left, LeftPanel::Navigation(_))) && !expanded,
         _ => active && !expanded && listed(panel) && (!page_toolbar || workspace.layout().panel_state(panel) == PanelState::Front),
@@ -842,7 +854,8 @@ pub fn dock(app: &mut PdfCraftApp, ui: &mut Ui) {
     }
     let shown = std::mem::take(&mut app.dock_shown);
     let specs = std::mem::take(&mut app.dock_specs);
-    let mut panels = Panels { app: &mut *app };
+    let page_tools = toolbar && page_toolbar && workspace.layout().contains(&PanelId::Toolbar);
+    let mut panels = Panels { app: &mut *app, page_tools };
     // The side panels' icons are production's rail: they stay beside the expanded column, a click on one opens its
     // panel docked, and a click on the open panel's icon closes it.
     let config = DockConfig::default()
@@ -1588,6 +1601,13 @@ mod tests {
             assert!(select.right() < edit.left() && select.y_range().contains(edit.center().y), "first and last tools share a row");
             assert!((select.union(edit).center().x - viewport.center().x).abs() < select.width(), "tools stay centered on the document");
             assert!(select.bottom() <= viewport.top() && viewport.top() - select.bottom() < select.height(), "page follows the controls");
+            show_panel(h.state_mut(), PanelId::Toolbar, false).unwrap();
+            h.run_steps(4);
+            // Both frames keep the same header. The page's movement is the height of the entire tool row.
+            let height = viewport.top() - h.state().views[0].viewport_rect().top();
+            assert!(height >= select.height() && height <= select.height() * 4.0 / 3.0, "the whole row takes one button plus its padding: {height}");
+            show_panel(h.state_mut(), PanelId::Toolbar, true).unwrap();
+            h.run_steps(4);
         }
     }
 

@@ -193,6 +193,11 @@ pub(crate) fn rail_cells(app: &PdfCraftApp) -> usize {
     slots(app).len()
 }
 
+/// Tools with options under their buttons need room for the toolbar footer.
+pub(crate) fn has_tool_options(app: &PdfCraftApp) -> bool {
+    matches!(app.quick_tool, QuickTool::Fill(FillTool::Text | FillTool::Date) | QuickTool::AddText | QuickTool::Comment(_))
+}
+
 /// The rail's slots and last-used tools as `app` stands, taken out of the app while the rail's footer borrows it
 /// ([`keep_rail_model`] puts them back). Each is written only when it changed, keeping its revision otherwise.
 fn take_rail_model(app: &mut PdfCraftApp) -> (Tracked<Vec<ToolSlot<String>>>, Tracked<LastUsed<String>>) {
