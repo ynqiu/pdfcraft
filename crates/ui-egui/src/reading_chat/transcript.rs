@@ -2,7 +2,6 @@
 use craft::behavior::IconId;
 use craft::ui::buttons::IconButton;
 use craft::ui::contract::{Props as _, Show as _};
-use egui::text::{LayoutJob, TextFormat};
 use egui::{Align, Frame, Label, Layout, Margin, RichText, Ui};
 
 use super::{Conversation, Source, Turn};
@@ -59,7 +58,7 @@ fn exchange(ui: &mut Ui, turn: &Turn, generation: u64) -> Option<Source> {
             ui.label(RichText::new(tl!("Reading the page…")).color(ui.visuals().weak_text_color()));
         }
         Some(Ok(answer)) => {
-            ui.add(Label::new(answer_layout(answer, ui.visuals().text_color())).wrap().selectable(true));
+            super::markdown::show(ui, answer);
         }
         Some(Err(error)) => {
             ui.add(Label::new(RichText::new(error).color(ui.visuals().error_fg_color)).wrap().selectable(true));
@@ -86,19 +85,6 @@ fn exchange(ui: &mut Ui, turn: &Turn, generation: u64) -> Option<Source> {
         }
     });
     jump
-}
-
-/// Keep the original text in one selectable label. Blank lines separate paragraphs without
-/// taking a second full line of leading; single newlines still preserve lists and line breaks.
-fn answer_layout(answer: &str, ink: egui::Color32) -> LayoutJob {
-    let body = TextFormat { font_id: egui::FontId::proportional(15.0), color: ink, line_height: Some(23.0), ..Default::default() };
-    let paragraph_gap = TextFormat { line_height: Some(7.0), ..body.clone() };
-    let mut job = LayoutJob::default();
-    for line in answer.split_inclusive('\n') {
-        let format = if line.trim_end_matches(['\r', '\n']).is_empty() { &paragraph_gap } else { &body };
-        job.append(line, 0.0, format.clone());
-    }
-    job
 }
 
 #[cfg(test)]

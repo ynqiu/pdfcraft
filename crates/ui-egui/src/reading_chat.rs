@@ -3,6 +3,7 @@ pub(crate) mod archive;
 mod compatible;
 mod composer_ui;
 mod connection;
+mod markdown;
 mod ollama;
 mod remote_models;
 mod slash;
