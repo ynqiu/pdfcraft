@@ -14,7 +14,7 @@ use craft::pages::ui::{
     GoToPlace, PageBody, PageView, PageViewOutput, PageViewState, PlacedPage, TextMark, TextMarks, TextSelectState, TextSelection,
 };
 use craft::review::ui::annotate::AnnotateWords;
-use craft::ui::canvas::{ContextRequest, Momentary, NavigationOptions, PageBorder, PasteboardColor, ToolHost};
+use craft::ui::canvas::{Autoscroll, ContextRequest, Momentary, NavigationOptions, PageBorder, PasteboardColor, ToolHost};
 use craft::ui::contract::{Props as _, Show as _};
 use craft::ui::display::Text;
 use craft::ui::list::OpenSet;
@@ -1412,11 +1412,12 @@ fn page_before(ui: &mut egui::Ui, body: &PageBody<'_>, callbacks: &mut PageCallb
         }
         let button_held = ui.input(|i| i.pointer.any_down());
         let tool_cx = PageToolCx { pages: body.pages, viewport: body.rect, view: body.view, button_held, ..cx.tools };
+        let edge_pass = page_select::edge_pass(ui, pass, body.view.rect, session.select_dragged && session.text.selection.is_some());
         let mut bench = page_tools::ToolBench::default();
         let mut fill = None;
         let mut area_mark = None;
         let mut tool = page_tool(cx.chosen, tool_cx, session, &mut bench, &mut fill, &mut area_mark, &pass.press);
-        let reply = ToolHost::new().momentary(momentary).run(ui, pass, &mut tool);
+        let reply = ToolHost::new().momentary(momentary).run(ui, edge_pass.as_ref().unwrap_or(pass), &mut tool);
         let mut finish = tool.finish();
         // The comment gestures the run finished: each committed one is an engine edit, one undo step per drag.
         let map = comments::PageMap::new(cx.info, body.pages, cx.rotation, body.view);
@@ -1429,6 +1430,16 @@ fn page_before(ui: &mut egui::Ui, body: &PageBody<'_>, callbacks: &mut PageCallb
             session.objects.notice = Some(why);
         }
         tool_view = reply.view;
+        if edge_pass.is_some()
+            && session.select_dragged
+            && let Some((step, size)) = reply.scroll.zip(pass.space.and_then(|space| space.document()))
+        {
+            let mut view = tool_view.unwrap_or(body.view);
+            if Autoscroll::scroll(&mut view, step, size).is_some() {
+                tool_view = Some(view);
+                ui.ctx().request_repaint();
+            }
+        }
         // The Menu key's request hangs the menu at the view's centre and leaves the comments alone.
         let secondary = egui::PointerButton::Secondary;
         let by_pointer = ui.input(|i| i.pointer.button_pressed(secondary) || i.pointer.button_released(secondary));

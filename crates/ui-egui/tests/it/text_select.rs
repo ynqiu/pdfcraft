@@ -516,6 +516,78 @@ fn page_top(h: &Harness<'static, PdfCraftApp>, page: usize) -> f32 {
     h.state().views[0].page_screen_rect(page).expect("page on screen").min.y
 }
 
+#[test]
+fn a_zoomed_selection_reaches_clipped_words_at_both_side_edges() {
+    let line = format!("START {} END", "abcde".repeat(24));
+    let pdf = String::from_utf8(text_pdf(&format!("BT /F1 8 Tf 12 150 Td ({line}) Tj ET")))
+        .unwrap()
+        .replace("/MediaBox [0 0 300 200]", "/MediaBox [0 0 620 200]")
+        .into_bytes();
+    let (mut h, _) = harness_with(pdf, |app| {
+        app.set_option(&egui::Context::default(), "left", "open").unwrap();
+        app.set_option(&egui::Context::default(), "zoom", "300").unwrap();
+    });
+    let viewport = h.state().views[0].viewport_rect();
+    let at = |h: &Harness<'static, PdfCraftApp>, n| h.state().views[0].glyph_screen_pos(0, n).unwrap();
+    let last = line.len() - 1;
+    let right_first = at(&h, last).x > viewport.right();
+    for right in [right_first, !right_first] {
+        let end = if right { last } else { 0 };
+        assert!(!viewport.contains(at(&h, end)), "the word starts outside the reading pane");
+        let anchor =
+            (0..=last).min_by(|a, b| (at(&h, *a).x - viewport.center().x).abs().total_cmp(&(at(&h, *b).x - viewport.center().x).abs())).unwrap();
+        let from = at(&h, anchor);
+        let edge = egui::pos2(if right { viewport.right() - 1.0 } else { viewport.left() - 8.0 }, from.y);
+        press_and_move(&mut h, from, edge);
+        let before = at(&h, anchor).x;
+        h.run_steps(6);
+        let moved = at(&h, anchor).x - before;
+        assert!(if right { moved < 0.0 } else { moved > 0.0 }, "a held pointer at the pane edge scrolls the page");
+        let edge = edge + egui::vec2(if right { 40.0 } else { -40.0 }, 0.0);
+        h.hover_at(edge);
+        let expected = if right { &line[anchor..] } else { &line[..=anchor] };
+        for _ in 0..260 {
+            let view = &h.state().views[0];
+            if view.selected_text().as_deref() == Some(expected) && viewport.contains_rect(view.glyph_screen_rect(0, end).unwrap()) {
+                break;
+            }
+            h.run_steps(1);
+        }
+        assert_eq!(h.state().views[0].selected_text().as_deref(), Some(expected), "the anchor stayed on its glyph");
+        assert!(viewport.contains_rect(h.state().views[0].glyph_screen_rect(0, end).unwrap()), "the last selected word has come into view");
+        h.event(Event::PointerButton { pos: edge, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+        h.run_steps(2);
+        let after = h.state().views[0].page_screen_rect(0);
+        h.run_steps(15);
+        assert_eq!(h.state().views[0].page_screen_rect(0), after, "release stops edge scrolling");
+    }
+}
+
+#[test]
+fn a_held_selection_scrolls_down_and_back_up_at_the_viewport_edges() {
+    let (mut h, from) = harness_with(bottom_lines(6), |app| {
+        app.set_option(&egui::Context::default(), "layout", "continuous").unwrap();
+        app.set_option(&egui::Context::default(), "zoom", "200").unwrap();
+    });
+    let viewport = h.state().views[0].viewport_rect();
+    let edge = egui::pos2(from.x, viewport.bottom() - 1.0);
+    let before = page_top(&h, 0);
+    press_and_move(&mut h, from, edge);
+    h.run_steps(18);
+    let down = page_top(&h, 0);
+    assert!(down < before, "the stationary pointer scrolls down");
+    let edge = egui::pos2(from.x, viewport.top() - 2.0);
+    h.hover_at(edge);
+    h.run_steps(6);
+    let up = page_top(&h, 0);
+    assert!(up > down && up < before, "the held pointer reverses direction before reaching the start");
+    h.event(Event::PointerButton { pos: edge, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    h.run_steps(2);
+    let released = page_top(&h, 0);
+    h.run_steps(12);
+    assert_eq!(page_top(&h, 0), released);
+}
+
 /// Issue #721: selecting near the bottom of a page with the button held, the wheel keeps
 /// scrolling while the pointer crosses the gap onto the next page, and the selection follows the
 /// pointer onto that page.

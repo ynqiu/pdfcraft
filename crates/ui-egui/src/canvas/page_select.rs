@@ -1,13 +1,31 @@
 //! The Select tool on the page view: the framework's text selection, and the pick of a picture under a click.
 
-use craft::behavior::{CancelReason, Cursor};
+use craft::behavior::{CancelReason, Cursor, PointerButton, PressPhase};
 use craft::pages::ui::{PageTexts, PlacedPage, TextSelectState, TextSelectTool, TextSelection};
-use craft::ui::canvas::{CanvasTool, ToolAction, ToolContext, ToolKey, ToolPath, ToolPointer};
+use craft::ui::canvas::{CanvasTool, ToolAction, ToolContext, ToolKey, ToolPass, ToolPath, ToolPointer};
 use craft::ui::primitives::Draw;
+use craft::ui::runtime::env::Env;
 use pdfcraft_render::DocInfo;
 
 use crate::canvas::PageXform;
 use crate::canvas::image_pick::PickedImage;
+
+/// The host repeats stationary drags beyond its input rect and calculates both scroll axes.
+/// For an active text drag include the band just inside the visible reading pane in that area.
+pub(super) fn edge_pass(ui: &egui::Ui, pass: &ToolPass, viewport: egui::Rect, selecting: bool) -> Option<ToolPass> {
+    let (PressPhase::DragStart { start, pos, .. } | PressPhase::Drag { start, pos, .. }) = pass.press.phase else { return None };
+    if !selecting || start.button != PointerButton::Primary || !viewport.is_positive() {
+        return None;
+    }
+    let band = Env::of(ui).tokens.size.hit.edge.min(viewport.width().min(viewport.height()) / 4.0);
+    let inner = viewport.shrink(band);
+    if inner.contains(pos) {
+        return None;
+    }
+    let mut pass = pass.clone();
+    pass.rect = inner;
+    Some(pass)
+}
 
 /// What a press on the page sets or lets go: the click whose picture is still being looked for, the picture found,
 /// and the selection whose action bar Copy closed.
@@ -45,6 +63,7 @@ impl<'a> PickSlots<'a> {
 /// tool.
 pub(crate) struct PageSelectTool<'a> {
     text: TextSelectTool<'a>,
+    pages: &'a [PlacedPage],
     info: &'a DocInfo,
     picks: PickSlots<'a>,
     xforms: &'a [(usize, PageXform)],
@@ -74,7 +93,32 @@ impl<'a> PageSelectTool<'a> {
         generation: u64,
         dragged: &'a mut bool,
     ) -> Self {
-        Self { text: TextSelectTool::new(pages, texts, text), info, picks, xforms, generation, cap_clicks: false, dragged, column: false }
+        Self { text: TextSelectTool::new(pages, texts, text), pages, info, picks, xforms, generation, cap_clicks: false, dragged, column: false }
+    }
+
+    /// A held pointer can move over a scrollbar or a side panel. Extend the selection to the
+    /// nearest visible page point while the text moves underneath the viewport edge.
+    fn drag_head(&self, pointer: &ToolPointer, cx: &ToolContext<'_>) -> ToolPointer {
+        let mut head = *pointer;
+        if !cx.rect.contains(head.pos)
+            && let Some(space) = cx.space()
+        {
+            let nearest = self
+                .pages
+                .iter()
+                .filter_map(|page| {
+                    let mut visible = page.rect;
+                    visible.min.y = page.rect.top() + page.band.0;
+                    visible.max.y = page.rect.top() + page.band.1;
+                    visible = visible.intersect(space.view.rect);
+                    visible.is_positive().then(|| visible.clamp(head.pos))
+                })
+                .min_by(|a, b| a.distance_sq(head.pos).total_cmp(&b.distance_sq(head.pos)));
+            if let Some(pos) = nearest {
+                head.pos = pos;
+            }
+        }
+        head
     }
 
     /// The Column Select tool is active.
@@ -121,14 +165,19 @@ impl CanvasTool for PageSelectTool<'_> {
     }
 
     fn drag(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) {
+        if !*self.dragged {
+            // The first movement can land in the edge band and stay there.
+            cx.request_repaint();
+        }
         *self.dragged = true;
         self.picks.let_go();
-        self.text.drag(pointer, cx);
+        self.text.drag(&self.drag_head(pointer, cx), cx);
     }
 
     fn release(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) {
         let clicks = if self.cap_clicks && pointer.clicks > 2 { 1 } else { pointer.clicks };
-        self.text.release(pointer, cx);
+        let head = if *self.dragged { self.drag_head(pointer, cx) } else { *pointer };
+        self.text.release(&head, cx);
         if !*self.dragged && clicks < 2 && !pointer.mods.shift {
             self.text.key(&ToolKey::Cancel, cx);
         }
