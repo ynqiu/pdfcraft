@@ -26,27 +26,32 @@ impl Default for Connection {
     }
 }
 
+pub(super) struct SettingsEdits {
+    pub(super) credentials_changed: bool,
+    pub(super) picked_model: bool,
+}
+
 impl Connection {
-    /// Returns true when old conversations must be detached from this destination.
-    pub(super) fn settings(&mut self, ui: &mut egui::Ui, models: &mut RemoteModels) -> bool {
-        let mut changed = false;
-        egui::CollapsingHeader::new(tl!("Connection settings")).default_open(self.model.is_empty()).show(ui, |ui| {
-            if setting(ui, tl!("Base URL"), "https://api.example.com/v1", &mut self.url, 2048, None) {
-                // The new destination receives a fresh password editor, including its undo history.
-                self.key.clear();
-                self.key_field_epoch = self.key_field_epoch.wrapping_add(1);
-                changed = true;
-            }
-            changed |= setting(ui, tl!("API key (optional)"), tl!("Paste an API key"), &mut self.key, 4096, Some(self.key_field_epoch));
-            if changed {
-                // Drop the receiver as well as the visible list. A late reply belongs to the old credentials.
-                *models = RemoteModels::default();
-            }
-            setting(ui, tl!("Model ID"), tl!("Enter the provider’s model ID"), &mut self.model, 256, None);
-            models.show(ui, &self.url, &self.key, &mut self.model);
-            ui.small(tl!("Credentials stay in memory. Changing the URL or key starts a new conversation for this service."));
-        });
-        changed
+    pub(super) fn settings(&mut self, ui: &mut egui::Ui, models: &mut RemoteModels) -> SettingsEdits {
+        let mut changed = setting(ui, tl!("Base URL"), "https://api.example.com/v1", &mut self.url, 2048, None);
+        if changed {
+            // The new destination receives a fresh password editor, including its undo history.
+            self.key.clear();
+            self.key_field_epoch = self.key_field_epoch.wrapping_add(1);
+        }
+        changed |= setting(ui, tl!("API key (optional)"), tl!("Paste an API key"), &mut self.key, 4096, Some(self.key_field_epoch));
+        if changed {
+            // Drop the receiver as well as the visible list. A late reply belongs to the old credentials.
+            *models = RemoteModels::default();
+        }
+        setting(ui, tl!("Model ID"), tl!("Enter the provider’s model ID"), &mut self.model, 256, None);
+        let picked = models.show(ui, &self.url, &self.key, &mut self.model);
+        ui.small(tl!("Credentials stay in memory. Changing the URL or key starts a new conversation for this service."));
+        SettingsEdits { credentials_changed: changed, picked_model: picked }
+    }
+
+    pub(super) fn model(&self) -> &str {
+        self.model.trim()
     }
 
     pub(super) fn host(&self) -> Result<String, String> {
@@ -92,13 +97,33 @@ mod tests {
     use std::rc::Rc;
 
     #[test]
+    fn picking_an_installed_model_restores_the_compact_header() {
+        use crate::reading_chat::{Models, ReadingChat};
+
+        let names = vec!["first-model".to_owned(), "second-model".to_owned()];
+        let models = Models { selected: names[0].clone(), names, asked: true, ..Default::default() };
+        let chat = Rc::new(RefCell::new(ReadingChat { models, ..Default::default() }));
+        let data = Rc::clone(&chat);
+        let mut ui = Fixture::new(move |ui| data.borrow_mut().connection_ui(ui));
+        ui.settle();
+        assert!(ui.by_label("Local model").is_none());
+        ui.click(&ui.by_label("Model settings").unwrap());
+        ui.click(&ui.by_label("Local model").unwrap());
+        ui.click(&ui.by_label("second-model").unwrap());
+        assert_eq!(chat.borrow().models.selected, "second-model");
+        assert!(chat.borrow().models.user_selected);
+        assert!(!chat.borrow().settings_open);
+        assert!(ui.by_label("Model settings").is_some());
+    }
+
+    #[test]
     fn focused_connection_fields_accept_paste_and_keep_credentials_private() {
         let connection = Rc::new(RefCell::new(Connection::default()));
         let changes = Rc::new(Cell::new(0));
         let (data, count) = (Rc::clone(&connection), Rc::clone(&changes));
         let mut models = RemoteModels::default();
         let mut ui = Fixture::new(move |ui| {
-            if data.borrow_mut().settings(ui, &mut models) {
+            if data.borrow_mut().settings(ui, &mut models).credentials_changed {
                 count.set(count.get() + 1);
             }
         });

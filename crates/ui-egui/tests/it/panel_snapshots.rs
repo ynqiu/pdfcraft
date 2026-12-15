@@ -189,6 +189,15 @@ const ALL: &[RightPanel] = &[
     RightPanel::ReadingChat,
 ];
 
+#[cfg(not(target_arch = "wasm32"))]
+fn open_provider_settings(h: &mut Harness<'static, PdfCraftApp>, lang: pdfcraft_ui_egui::i18n::Lang) {
+    use pdfcraft_ui_egui::i18n::tr;
+    h.get_by_role_and_label(Role::Button, tr(lang, "Model settings")).click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, tr(lang, "OpenAI-compatible")).click();
+    h.run_steps(3);
+}
+
 /// Opens `p` with something in it and names its snapshot. No wildcard on purpose: a new
 /// `RightPanel` stops this file compiling until it is set up here (and listed in [`ALL`]).
 fn open(p: RightPanel) -> (Harness<'static, PdfCraftApp>, &'static str) {
@@ -205,8 +214,7 @@ fn open(p: RightPanel) -> (Harness<'static, PdfCraftApp>, &'static str) {
         RightPanel::ReadingChat => {
             // The configured-service form has the same controls regardless of the computer's installed Ollama models.
             let mut h = harness("reading_chat");
-            h.get_by_label("OpenAI-compatible").click();
-            h.run_steps(3);
+            open_provider_settings(&mut h, pdfcraft_ui_egui::i18n::Lang::EN);
             h.get_by_role_and_label(Role::TextInput, "Base URL").click();
             h.run_steps(1);
             h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
@@ -317,8 +325,7 @@ fn reading_assistant_paste_from_a_menu_and_a_keyboard_stays_in_the_focused_input
         app
     });
     h.run_steps(6);
-    h.get_by_label("OpenAI-compatible").click();
-    h.run_steps(3);
+    open_provider_settings(&mut h, pdfcraft_ui_egui::i18n::Lang::EN);
     let id = h.state().views[0].id;
     let generation = h.state().session.get(id).unwrap().edit_generation();
 
@@ -383,7 +390,15 @@ mod reading_layout {
             app
         });
         h.run_steps(6);
-        h.get_by_role_and_label(Role::Button, tr(lang, "OpenAI-compatible")).click();
+        open_provider_settings(&mut h, lang);
+        let settings_left = h.get_by_role_and_label(Role::TextInput, tr(lang, "Base URL")).rect().left();
+        h.get_by_role_and_label(Role::Button, tr(lang, "Done")).click();
+        h.run_steps(3);
+        let no_model = tr(lang, "No model selected");
+        let status = h.get_by(|n| n.role() == Role::Label && n.value().as_deref() == Some(no_model)).rect();
+        assert!((status.left() - settings_left).abs() < 2.0, "the empty status starts at the settings margin");
+        assert!(h.query_by_role_and_label(Role::Button, no_model).is_none());
+        h.get_by_role_and_label(Role::Button, tr(lang, "Model settings")).click();
         h.run_steps(3);
         let address = format!("https://{}example.invalid/v1", "very-long-provider-subdomain.".repeat(6));
         let model = format!("example/{}", "very-long-deployment-name-".repeat(8));
@@ -416,6 +431,20 @@ mod reading_layout {
         let dock = panel(&h, tr(lang, "Reading assistant")).rect();
         assert!(dock.width() <= 245.0, "the narrow-column test needs its requested dock width, got {dock:?}");
         composer(&h, lang);
+
+        h.get_by_role_and_label(Role::Button, tr(lang, "Done")).click();
+        h.run_steps(4);
+        assert!(h.query_by_role_and_label(Role::TextInput, tr(lang, "Model ID")).is_none());
+        let edit = h.get_by_role_and_label(Role::Button, tr(lang, "Model settings")).rect();
+        let current = h.get_by_role_and_label(Role::Button, &model).rect();
+        assert!(dock.contains_rect(edit) && dock.contains_rect(current), "the setting and model name fit in the header");
+        assert!(current.right() <= edit.left() && current.y_range().intersects(edit.y_range()), "the setting and model share one row");
+        composer(&h, lang);
+        h.get_by_role_and_label(Role::Button, &model).click();
+        h.run_steps(4);
+        let model_input = h.get_by_role_and_label(Role::TextInput, tr(lang, "Model ID"));
+        assert_eq!(model_input.value().as_ref(), Some(&model));
+        assert!((current.left() - model_input.rect().left()).abs() < 2.0, "the model name and its settings use the same left margin");
 
         // At a smaller height the settings extend beyond their own viewport. Scroll through
         // them with the pointer over the controls and leave the composer available the whole time.

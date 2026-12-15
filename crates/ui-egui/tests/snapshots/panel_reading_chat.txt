@@ -2,9 +2,10 @@ TabPanel "Reading assistant"
   Button "Move tab group"
   Label "Reading assistant"
   Button "Close Reading assistant"
+  Button "Done"
+  Label = "No model selected"
   Button "Local Ollama" [off]
   Button "OpenAI-compatible" [on]
-  DisclosureTriangle "Connection settings"
   Label = "Base URL"
   TextInput "Base URL" = "https://example.invalid/v1"
   TextInput = "https://example.invalid/v1"
@@ -16,13 +17,12 @@ TabPanel "Reading assistant"
   TextInput
   Button "Fetch available models"
   Label = "Credentials stay in memory. Changing the URL or key starts a new conversation for this service."
-  Label = "Ask about the current page, or select a passage to discuss it."
+  Button "Summarize page"
+  Button "Explain terms"
   Group "Actions"
     Label = "Page 1 · Page text"
-    Label "Include page image"
-    CheckBox "Include page image" [off]
-    Label = "Question"
     MultilineTextInput "Question"
     MultilineTextInput
+    Button "Attach image" [off]
     Button "Send" [disabled]
     Label = "Send to example.invalid"

@@ -1,15 +1,16 @@
 //! Ask a model about the page being read. Each submitted turn keeps its original source.
 mod compatible;
+mod composer_ui;
 mod connection;
 mod ollama;
 mod remote_models;
+mod transcript;
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use craft::pages::ui::TextSelection;
-use craft::ui::choice::Checkbox;
 use craft::ui::contract::{Bind, Entry, Props as _, Show as _, Sizing};
 use craft::ui::pickers::Select;
 use craft::ui::runtime::access::{Politeness, announce};
@@ -56,6 +57,7 @@ pub(crate) struct ReadingChat {
     conversations: HashMap<(DocId, Service), Conversation>,
     models: Models,
     service: Service,
+    settings_open: bool,
     remote: Connection,
     remote_models: remote_models::RemoteModels,
     focus_requested: bool,
@@ -76,21 +78,62 @@ impl ReadingChat {
     }
 
     fn connection_ui(&mut self, ui: &mut egui::Ui) {
+        if self.service == Service::Local && !ui.is_sizing_pass() {
+            self.models.update(ui.ctx());
+        }
+        let model = match self.service {
+            Service::Local => self.models.selected.as_str(),
+            Service::Compatible => self.remote.model(),
+        };
+        let action = if self.settings_open { tl!("Done") } else { tl!("Model settings") };
+        let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+        ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button(action).clicked() {
+                self.settings_open = !self.settings_open;
+                if !self.settings_open {
+                    self.focus_requested = true;
+                }
+            }
+            let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+            ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                if model.is_empty() {
+                    ui.add(egui::Label::new(tl!("No model selected")).truncate());
+                } else if self.settings_open {
+                    ui.add(egui::Label::new(model).truncate());
+                } else {
+                    // Keep the name on the same leading edge as the fields when settings open.
+                    ui.spacing_mut().button_padding.x = 0.0;
+                    let name = egui::Button::new(model).frame(false).truncate();
+                    if ui.add(name).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        self.settings_open = true;
+                    }
+                }
+            });
+        });
+        if !self.settings_open {
+            return;
+        }
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.service, Service::Local, tl!("Local Ollama"));
             ui.selectable_value(&mut self.service, Service::Compatible, tl!("OpenAI-compatible"));
         });
-        match self.service {
+        let picked = match self.service {
             Service::Local => self.models.show(ui),
             Service::Compatible => {
-                if self.remote.settings(ui, &mut self.remote_models) {
+                let edits = self.remote.settings(ui, &mut self.remote_models);
+                if edits.credentials_changed {
                     self.connection_epoch = self.connection_epoch.wrapping_add(1);
                     self.conversations.retain(|(_, service), _| *service != Service::Compatible);
                 }
                 if let Err(error) = self.remote.host() {
                     ui.add(egui::Label::new(error).wrap());
                 }
+                edits.picked_model
             }
+        };
+        if picked {
+            self.settings_open = false;
+            self.focus_requested = true;
         }
     }
 
@@ -126,9 +169,9 @@ impl Models {
         }
     }
 
-    fn show(&mut self, ui: &mut egui::Ui) {
+    fn update(&mut self, ctx: &egui::Context) {
         if !self.asked {
-            self.refresh(ui.ctx());
+            self.refresh(ctx);
         }
         if let Some(result) = self.reply.as_ref().and_then(poll) {
             self.reply = None;
@@ -142,17 +185,22 @@ impl Models {
                 }
                 Err(error) => {
                     self.names.clear();
+                    self.selected.clear();
                     self.error = Some(error);
                 }
             }
         }
+    }
+
+    fn show(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut picked = false;
         ui.label(tl!("Local model"));
-        ui.horizontal_wrapped(|ui| {
+        ui.vertical(|ui| {
             if !self.names.is_empty() {
                 let entries: Vec<_> = self.names.iter().map(|model| Entry::new(model.clone(), model.clone())).collect();
-                let previous = self.selected.clone();
-                Select::new(tl!("Local model"), Bind::bound(&mut self.selected), &entries).show(ui);
-                self.user_selected |= previous != self.selected;
+                let selection = Select::new(tl!("Local model"), Bind::bound(&mut self.selected), &entries).sizing(Sizing::FillWidth).show(ui);
+                picked = selection.events.committed().is_some();
+                self.user_selected |= picked;
             }
             if self.reply.is_some() {
                 ui.spinner();
@@ -166,6 +214,7 @@ impl Models {
         if self.names.is_empty() && self.reply.is_none() {
             ui.label(tl!("Start Ollama on this computer and install a chat model, then refresh the list."));
         }
+        picked
     }
 }
 
@@ -227,46 +276,6 @@ impl Conversation {
                 announce(ctx, status, Politeness::Polite);
             }
         }
-    }
-
-    fn transcript(&self, ui: &mut egui::Ui, generation: u64) -> Option<Source> {
-        let mut jump = None;
-        let height = ui.available_rect_before_wrap().intersect(ui.clip_rect()).height().max(0.0);
-        egui::ScrollArea::vertical()
-            .id_salt("reading-chat-history")
-            .max_height(height)
-            .min_scrolled_height(0.0)
-            .auto_shrink([false, false])
-            .stick_to_bottom(true)
-            .show(ui, |ui| {
-                if self.turns.is_empty() {
-                    ui.label(tl!("Ask about the current page, or select a passage to discuss it."));
-                }
-                for turn in &self.turns {
-                    ui.add(egui::Label::new(egui::RichText::new(&turn.question).strong()).wrap());
-                    match &turn.result {
-                        None => {
-                            ui.weak(tl!("Reading the page…"));
-                        }
-                        Some(Ok(answer)) => {
-                            ui.add(egui::Label::new(answer).wrap().selectable(true));
-                        }
-                        Some(Err(error)) => {
-                            ui.label(error);
-                        }
-                    }
-                    let reference = turn.source.label();
-                    if turn.source.generation == generation {
-                        if ui.link(reference).clicked() {
-                            jump = Some(turn.source.clone());
-                        }
-                    } else {
-                        ui.weak(format!("{reference} · {}", tl!("Earlier document revision")));
-                    }
-                    ui.separator();
-                }
-            });
-        jump
     }
 
     fn history(&self, generation: u64) -> Vec<Message> {
@@ -348,7 +357,12 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     if let Some(error) = &chat.error {
         ui.add(egui::Label::new(error).wrap());
     }
-    let jump = ui.push_id((id.0, app.reading_chat.service), |ui| chat.transcript(ui, generation)).inner;
+    let view = &app.views[index];
+    let page = view.current();
+    let has_selection = view.session.text.selection.is_some_and(|selection| selection.pages() == (page..=page));
+    let jump = ui
+        .push_id((id.0, app.reading_chat.service), |ui| chat.transcript(ui, generation, has_selection, &mut app.reading_chat.focus_requested))
+        .inner;
     if let Some(source) = jump {
         let view = &mut app.views[index];
         if let (Some([x, y]), Some(doc)) = (source.passage_start, app.session.get(id)) {
@@ -391,42 +405,27 @@ pub(crate) fn composer(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         image,
     };
     let epoch = if service == Service::Compatible { app.reading_chat.connection_epoch } else { 0 };
-    let ready = layer.is_some() || image;
-    let send = ui
-        .vertical(|ui| {
-            egui::Frame::new()
-                .inner_margin(egui::Margin::symmetric(10, 6))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.separator();
-                    ui.horizontal_wrapped(|ui| {
-                        ui.small(source.label());
-                        if !needs_image {
-                            Checkbox::new(Bind::bound(&mut chat.include_image)).label(tl!("Include page image")).show(ui);
-                        }
-                    });
-                    if needs_image {
-                        ui.small(tl!("This page requires a vision model or an OCR text layer."));
-                    } else if selection.is_none() && layer.is_some_and(|p| p.truncated || p.glyphs.len() > MAX_PAGE_CHARS) {
-                        ui.small(tl!("Only part of the page text is available."));
-                    }
-                    let submit_key = question_field(ui, &mut chat.draft, id, service, epoch, &mut app.reading_chat.focus_requested);
-                    let may_send = ready && chat.pending.is_none() && !chat.draft.trim().is_empty() && configured && destination.is_ok();
-                    ui.horizontal(|ui| {
-                        let clicked = ui.add_enabled(may_send, egui::Button::new(tl!("Send"))).clicked();
-                        if !ready {
-                            ui.small(tl!("Loading page text…"));
-                        } else if let Ok(host) = &destination {
-                            let caption = crate::i18n::fmt(tl!("Send to {host}"), &[("host", host)]);
-                            ui.add(egui::Label::new(egui::RichText::new(&caption).small()).truncate()).on_hover_text(caption);
-                        }
-                        !ui.is_sizing_pass() && may_send && (clicked || submit_key)
-                    })
-                    .inner
-                })
-                .inner
-        })
-        .inner;
+    let note = if needs_image {
+        Some(tl!("This page requires a vision model or an OCR text layer."))
+    } else if selection.is_none() && layer.is_some_and(|p| p.truncated || p.glyphs.len() > MAX_PAGE_CHARS) {
+        Some(tl!("Only part of the page text is available."))
+    } else if layer.is_none() && !image {
+        Some(tl!("Loading page text…"))
+    } else {
+        None
+    };
+    let editor = composer_ui::Composer {
+        doc: id,
+        service,
+        epoch,
+        source: &source,
+        forced_image: needs_image,
+        has_layer: layer.is_some(),
+        configured: configured && destination.is_ok(),
+        host: destination.as_deref().ok(),
+        note,
+    };
+    let send = editor.show(ui, chat, &mut app.reading_chat.focus_requested);
     if send {
         let passage_start = selection.and_then(|_| {
             let quads = view.selection_quads_on(&doc.info, page)?;
@@ -443,32 +442,44 @@ pub(crate) fn composer(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     }
 }
 
-/// The document shell routes a text field's Enter to the field through the framework's key owner.
-fn question_field(ui: &mut egui::Ui, draft: &mut String, doc: DocId, service: Service, epoch: u64, request_focus: &mut bool) -> bool {
-    ui.label(tl!("Question"));
-    let input = TextField::new(tl!("Question"), Bind::bound(draft))
+struct QuestionEdit {
+    focused: bool,
+    submit: bool,
+}
+
+/// The document shell routes the shortcut, paste and IME events through the native text owner.
+fn question_field(ui: &mut egui::Ui, draft: &mut String, doc: DocId, service: Service, epoch: u64, request_focus: &mut bool) -> QuestionEdit {
+    let mut field = TextField::new(tl!("Question"), Bind::bound(draft))
         .id_salt(("reading-question", doc.0, service, epoch))
         .sizing(Sizing::FillWidth)
         .placeholder(tl!("Ask about this page…"))
         .lines(2)
         .max_lines(3)
         .limit(MAX_QUESTION_CHARS)
-        .submits()
-        .show(ui);
+        .submits();
+    // The enclosing composer paints the focus ring. Clip only the field's own bezel,
+    // leaving its measured text viewport, pointer target and native edit menu intact.
+    let width = ui.available_width();
+    let height = field.measure_in(ui, craft::behavior::Proposal::Width(width)).y;
+    let (_, bounds) = ui.allocate_space(egui::vec2(width, height));
+    let clip = ui.clip_rect();
+    ui.shrink_clip_rect(bounds.shrink2(egui::vec2(4.0, 2.5)));
+    let input = field.show_at(ui, bounds);
+    ui.set_clip_rect(clip);
     if !ui.is_sizing_pass() && std::mem::take(request_focus) {
         focus::request(ui.ctx(), FocusTarget::Id(input.response.id));
     }
-    if ui.is_sizing_pass() || !focus::is_focused(ui.ctx(), input.response.id) {
-        return false;
-    }
-    // The IME has already filtered Return presses that confirm marked text. Match the modifiers
-    // carried by the surviving keydown, even when Command was released before this frame drew.
-    ui.input(|i| {
-        i.raw.events.iter().any(|event| {
-            matches!(event, egui::Event::Key { key: egui::Key::Enter, pressed: true, repeat: false, modifiers, .. }
+    let focused = !ui.is_sizing_pass() && focus::is_focused(ui.ctx(), input.response.id);
+    // The IME has already filtered Return that confirms marked text. Use the modifiers at
+    // keydown even if Command was released before this frame drew.
+    let submit = focused
+        && ui.input(|i| {
+            i.raw.events.iter().any(|event| {
+                matches!(event, egui::Event::Key { key: egui::Key::Enter, pressed: true, repeat: false, modifiers, .. }
             if modifiers.matches_exact(egui::Modifiers::COMMAND))
-        })
-    })
+            })
+        });
+    QuestionEdit { focused, submit }
 }
 
 fn submit(app: &mut PdfCraftApp, ctx: &egui::Context, id: DocId, source: Source, evidence: Evidence) {
@@ -530,7 +541,7 @@ mod tests {
         let (field, count) = (Rc::clone(&draft), Rc::clone(&submits));
         let mut request_focus = true;
         let mut fixture = Fixture::new(move |ui| {
-            if question_field(ui, &mut field.borrow_mut(), DocId(1), Service::Local, 0, &mut request_focus) {
+            if question_field(ui, &mut field.borrow_mut(), DocId(1), Service::Local, 0, &mut request_focus).submit {
                 count.set(count.get() + 1);
             }
         });
@@ -561,7 +572,7 @@ mod tests {
         let focus_other = Rc::new(Cell::new(false));
         let move_focus = Rc::clone(&focus_other);
         let mut fixture = Fixture::new(move |ui| {
-            if question_field(ui, &mut draft, DocId(1), Service::Local, 0, &mut focus) {
+            if question_field(ui, &mut draft, DocId(1), Service::Local, 0, &mut focus).submit {
                 observed.set(observed.get() + 1);
                 ui.ctx().request_discard("Recalculate the new conversation height");
             }

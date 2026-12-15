@@ -37,13 +37,13 @@ impl RemoteModels {
         }
     }
 
-    pub(super) fn show(&mut self, ui: &mut egui::Ui, base: &str, key: &str, selected: &mut String) {
+    pub(super) fn show(&mut self, ui: &mut egui::Ui, base: &str, key: &str, selected: &mut String) -> bool {
         self.update();
         if let State::Ready { expanded: expanded @ false, .. } = &mut self.state {
             if Button::new(tl!("Choose another model")).show(ui).clicked() {
                 *expanded = true;
             }
-            return;
+            return false;
         }
         let action = match self.state {
             State::Loading(_) => {
@@ -51,7 +51,7 @@ impl RemoteModels {
                     ui.spinner();
                     ui.label(tl!("Fetching models…"));
                 });
-                return;
+                return false;
             }
             State::Idle => tl!("Fetch available models"),
             State::Failed(_) => tl!("Retry fetching models"),
@@ -63,7 +63,7 @@ impl RemoteModels {
                 Ok(recv) => State::Loading(recv),
                 Err(error) => State::Failed(error),
             };
-            return;
+            return false;
         }
         match &mut self.state {
             State::Failed(error) => {
@@ -77,10 +77,12 @@ impl RemoteModels {
                 if model_choices(ui, ids, &mut self.filter, selected) {
                     *expanded = false;
                     self.filter.clear();
+                    return true;
                 }
             }
             _ => {}
         }
+        false
     }
 }
 
@@ -126,7 +128,9 @@ mod tests {
         let chosen = Rc::clone(&model);
         let ids: Vec<String> = (0..150).map(|n| format!("provider/model-{n:03}")).collect();
         let mut listing = RemoteModels { state: State::Ready { ids, expanded: true }, filter: String::new() };
-        let mut ui = Fixture::new(move |ui| listing.show(ui, "https://example.org/v1", "", &mut chosen.borrow_mut()));
+        let mut ui = Fixture::new(move |ui| {
+            listing.show(ui, "https://example.org/v1", "", &mut chosen.borrow_mut());
+        });
         ui.settle();
         assert!(ui.by_label("provider/model-142").is_none(), "distant rows are virtualized");
         let search = ui.by_label("Search models").unwrap();
@@ -140,6 +144,32 @@ mod tests {
         let reopen = ui.by_label("Choose another model").unwrap();
         ui.click(&reopen);
         assert!(ui.by_label("Search models").is_some());
+    }
+
+    #[test]
+    fn choosing_a_remote_model_closes_settings_and_reopening_keeps_it() {
+        use crate::reading_chat::ReadingChat;
+        use crate::reading_chat::connection::Service;
+
+        let chat = Rc::new(RefCell::new(ReadingChat {
+            service: Service::Compatible,
+            settings_open: true,
+            remote_models: RemoteModels { state: State::Ready { ids: vec!["example-model".into()], expanded: true }, filter: String::new() },
+            ..Default::default()
+        }));
+        let data = Rc::clone(&chat);
+        let mut ui = Fixture::new(move |ui| data.borrow_mut().connection_ui(ui));
+        ui.settle();
+        let key = ui.by_label("API key (optional)").unwrap();
+        assert_eq!(ui.tree().value_of(key.node), None);
+        let row = ui.by_label("example-model").unwrap();
+        ui.click(&row);
+        assert!(!chat.borrow().settings_open);
+        assert_eq!(chat.borrow().remote.model(), "example-model");
+        assert!(ui.by_label("API key (optional)").is_none());
+        ui.click(&ui.by_label("Model settings").unwrap());
+        assert!(ui.by_label("Choose another model").is_some());
+        assert!(ui.by_label("Model ID").is_some());
     }
 
     #[test]

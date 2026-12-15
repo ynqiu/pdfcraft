@@ -66,7 +66,7 @@
 	Ollama reached its output limit. Ask for a shorter answer or select a smaller passage.	Ollama 已达到输出长度上限。请要求更简短的回答，或缩小选区后重试。
 	Enter the provider’s model ID	输入服务商提供的模型 ID
 	Paste an API key	粘贴 API 密钥
-	Ask about this page…	输入关于本页的问题…
+	Ask about this page…	问问这一页…
 	Fetch available models	获取可用模型
 	Refresh available models	刷新可用模型
 	Retry fetching models	重试获取模型
@@ -76,3 +76,16 @@
 	Search models	搜索模型
 	No models match this search.	没有匹配的模型。
 	Choose another model	重新选择模型
+	No model selected	尚未选择模型
+	Model settings	模型设置
+	Done	完成
+	Summarize page	概括本页
+	Summarize selection	概括所选文字
+	Explain selected text	解释所选文字
+	Explain the selected passage.	请解释所选文字。
+	Copy answer	复制回答
+	Attach image	附图
+	Send (⌘Return)	发送（⌘Return）
+	Send (Ctrl+Enter)	发送（Ctrl+Enter）
+	Explain terms	解释术语
+	Explain the key terms on this page.	请解释本页的关键术语。
