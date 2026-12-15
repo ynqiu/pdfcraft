@@ -4,6 +4,7 @@ mod composer_ui;
 mod connection;
 mod ollama;
 mod remote_models;
+mod slash;
 mod transcript;
 
 use std::collections::HashMap;
@@ -296,7 +297,8 @@ impl Conversation {
             .take(HISTORY_TURNS)
             .collect();
         for (turn, answer) in previous.into_iter().rev() {
-            messages.push(Message::user(format!("Page {}. {}", turn.source.label, turn.question)));
+            let question = slash::prompt(&turn.question, turn.source.selection.is_some());
+            messages.push(Message::user(format!("Page {}. {question}", turn.source.label)));
             messages.push(Message::assistant(limited(answer, 1600)));
         }
         messages
@@ -357,12 +359,7 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     if let Some(error) = &chat.error {
         ui.add(egui::Label::new(error).wrap());
     }
-    let view = &app.views[index];
-    let page = view.current();
-    let has_selection = view.session.text.selection.is_some_and(|selection| selection.pages() == (page..=page));
-    let jump = ui
-        .push_id((id.0, app.reading_chat.service), |ui| chat.transcript(ui, generation, has_selection, &mut app.reading_chat.focus_requested))
-        .inner;
+    let jump = ui.push_id((id.0, app.reading_chat.service), |ui| chat.transcript(ui, generation)).inner;
     if let Some(source) = jump {
         let view = &mut app.views[index];
         if let (Some([x, y]), Some(doc)) = (source.passage_start, app.session.get(id)) {
@@ -447,16 +444,54 @@ struct QuestionEdit {
     submit: bool,
 }
 
+const EDIT_AFTER_RETURN: &str = "reading-question-edit-after-return";
+
+/// Craft routes paste to the focused native field before its UI is drawn. Keep only the
+/// ordering bit, so a paste or keystroke after Return cannot turn that Return into a send.
+pub(crate) fn note_return_order(ctx: &egui::Context, events: &[egui::Event]) {
+    let mut saw_return = false;
+    let edit_after = events.iter().any(|event| match event {
+        egui::Event::Key { key: egui::Key::Enter, pressed: true, modifiers, .. } if modifiers.is_none() => {
+            saw_return = true;
+            false
+        }
+        egui::Event::Key { pressed: true, .. } | egui::Event::Cut | egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Ime(_) => saw_return,
+        _ => false,
+    });
+    ctx.data_mut(|data| data.insert_temp(egui::Id::unique(EDIT_AFTER_RETURN), edit_after));
+}
+
 /// The document shell routes the shortcut, paste and IME events through the native text owner.
-fn question_field(ui: &mut egui::Ui, draft: &mut String, doc: DocId, service: Service, epoch: u64, request_focus: &mut bool) -> QuestionEdit {
+fn question_field(
+    ui: &mut egui::Ui,
+    draft: &mut String,
+    doc: DocId,
+    service: Service,
+    epoch: u64,
+    request_focus: &mut bool,
+    caret_at_end: bool,
+) -> QuestionEdit {
+    use craft::ui::primitives::SubmitKey;
+    let id = ui.make_persistent_id(("reading-question", doc.0, service, epoch));
+    let mut end = draft.len();
+    let newline = id.with("insert-question-line-break");
+    let edits_follow = ui.data(|data| data.get_temp::<bool>(egui::Id::unique(EDIT_AFTER_RETURN)).unwrap_or(false));
+    let submit_key = if edits_follow { SubmitKey::CommandEnter } else { SubmitKey::Enter };
     let mut field = TextField::new(tl!("Question"), Bind::bound(draft))
-        .id_salt(("reading-question", doc.0, service, epoch))
+        .id(id)
         .sizing(Sizing::FillWidth)
-        .placeholder(tl!("Ask about this page…"))
+        .placeholder(tl!("Ask a question, or type / for commands…"))
         .lines(2)
         .max_lines(3)
         .limit(MAX_QUESTION_CHARS)
-        .submits();
+        .submits()
+        .submit_key(submit_key);
+    if !ui.is_sizing_pass() && ui.data_mut(|d| d.remove_temp::<bool>(newline)) == Some(true) {
+        field = field.replace_selection("\n");
+    }
+    if caret_at_end {
+        field = field.caret(Bind::bound(&mut end));
+    }
     // The enclosing composer paints the focus ring. Clip only the field's own bezel,
     // leaving its measured text viewport, pointer target and native edit menu intact.
     let width = ui.available_width();
@@ -472,13 +507,25 @@ fn question_field(ui: &mut egui::Ui, draft: &mut String, doc: DocId, service: Se
     let focused = !ui.is_sizing_pass() && focus::is_focused(ui.ctx(), input.response.id);
     // The IME has already filtered Return that confirms marked text. Use the modifiers at
     // keydown even if Command was released before this frame drew.
-    let submit = focused
-        && ui.input(|i| {
-            i.raw.events.iter().any(|event| {
-                matches!(event, egui::Event::Key { key: egui::Key::Enter, pressed: true, repeat: false, modifiers, .. }
-            if modifiers.matches_exact(egui::Modifiers::COMMAND))
+    let enter = focused
+        .then(|| {
+            ui.input(|input| {
+                input.raw.events.iter().find_map(|event| match event {
+                    egui::Event::Key { key: egui::Key::Enter, pressed: true, repeat, modifiers, .. } => Some((*modifiers, *repeat)),
+                    _ => None,
+                })
             })
-        });
+        })
+        .flatten();
+    let command = slash::is_command(draft);
+    let submit =
+        enter.is_some_and(|(mods, repeat)| !repeat && (mods.matches_exact(egui::Modifiers::COMMAND) || (mods.is_none() && !edits_follow && command)));
+    if enter.is_some_and(|(mods, _)| mods.is_none()) && !edits_follow && !command {
+        // The native editor has now applied the frame's typing, clipboard, and selection.
+        // Insert an ordinary line break through that same editor, at its live selection.
+        ui.data_mut(|d| d.insert_temp(newline, true));
+        ui.ctx().request_discard("Insert a question line break");
+    }
     QuestionEdit { focused, submit }
 }
 
@@ -491,7 +538,7 @@ fn submit(app: &mut PdfCraftApp, ctx: &egui::Context, id: DocId, source: Source,
     let mut messages = chat.history(source.generation);
     let page_number = source.page + 1;
     let reference = source.label();
-    let reader_question = question.clone();
+    let reader_question = slash::prompt(&question, source.selection.is_some()).into_owned();
     let result = snapshot.and_then(|job| {
         background(ctx, move || {
             let excerpt = evidence.excerpt();
@@ -541,7 +588,7 @@ mod tests {
         let (field, count) = (Rc::clone(&draft), Rc::clone(&submits));
         let mut request_focus = true;
         let mut fixture = Fixture::new(move |ui| {
-            if question_field(ui, &mut field.borrow_mut(), DocId(1), Service::Local, 0, &mut request_focus).submit {
+            if question_field(ui, &mut field.borrow_mut(), DocId(1), Service::Local, 0, &mut request_focus, false).submit {
                 count.set(count.get() + 1);
             }
         });
@@ -559,6 +606,149 @@ mod tests {
     }
 
     #[test]
+    fn plain_return_executes_a_slash_command_once_and_preserves_other_text() {
+        use craft::ui::testing::Fixture;
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        let draft = Rc::new(RefCell::new(String::new()));
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let (text, requests) = (Rc::clone(&draft), Rc::clone(&sent));
+        let mut focus = true;
+        let mut ui = Fixture::new(move |ui| {
+            let mut text = text.borrow_mut();
+            if question_field(ui, &mut text, DocId(1), Service::Local, 0, &mut focus, false).submit {
+                requests.borrow_mut().push(text.clone());
+                ui.ctx().request_discard("A new answer starts a second layout pass");
+            }
+        });
+        ui.settle();
+        let cases = [("/sum", false), ("/summary", false), ("Look up /explain", false), ("/summarize", true), ("/EXPLAIN 量子纠缠", true)];
+        for (question, is_command) in cases {
+            let before = sent.borrow().len();
+            ui.key(egui::Key::A, egui::Modifiers::COMMAND);
+            ui.frame_through(vec![egui::Event::Paste(question.into())]);
+            assert_eq!(sent.borrow().len(), before, "pasting does not send");
+            ui.key(egui::Key::Enter, egui::Modifiers::NONE);
+            ui.idle(2);
+            if is_command {
+                assert_eq!(&sent.borrow()[before..], &[question]);
+                assert_eq!(*draft.borrow(), question);
+            } else {
+                assert_eq!(sent.borrow().len(), before);
+                assert_eq!(*draft.borrow(), format!("{question}\n"));
+            }
+        }
+        let before = sent.borrow().len();
+        ui.frame(vec![egui::Event::Ime(egui::ImeEvent::Preedit { text: "ci".into(), active_range_chars: None })]);
+        ui.key(egui::Key::Enter, egui::Modifiers::NONE);
+        assert_eq!(sent.borrow().len(), before, "Return accepts the IME candidate first");
+        ui.frame(vec![egui::Event::Ime(egui::ImeEvent::Commit("词".into()))]);
+        ui.idle(2);
+        ui.key(egui::Key::Enter, egui::Modifiers::COMMAND);
+        assert_eq!(sent.borrow().len(), before + 1);
+        assert!(sent.borrow().last().unwrap().ends_with('词'));
+    }
+
+    #[test]
+    fn return_uses_the_draft_at_keydown_for_coalesced_typing_and_paste() {
+        use craft::ui::testing::Fixture;
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        let draft = Rc::new(RefCell::new(String::new()));
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let (input, requests) = (Rc::clone(&draft), Rc::clone(&sent));
+        let mut focus = true;
+        let mut ui = Fixture::new(move |ui| {
+            let mut draft = input.borrow_mut();
+            if question_field(ui, &mut draft, DocId(1), Service::Local, 0, &mut focus, false).submit {
+                requests.borrow_mut().push(draft.clone());
+            }
+        });
+        ui.settle();
+        let enter = |pressed| egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: Some(egui::Key::Enter),
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        ui.type_text("/summariz");
+        ui.frame_through(vec![egui::Event::Text("e".into()), enter(true), enter(false)]);
+        assert_eq!(sent.borrow().as_slice(), ["/summarize"]);
+        assert_eq!(*draft.borrow(), "/summarize");
+        ui.key(egui::Key::A, egui::Modifiers::COMMAND);
+        ui.frame_through(vec![egui::Event::Paste("/EXPLAIN 中文".into()), enter(true), enter(false)]);
+        assert_eq!(sent.borrow().last().unwrap(), "/EXPLAIN 中文");
+        ui.key(egui::Key::A, egui::Modifiers::COMMAND);
+        ui.frame_through(vec![egui::Event::Paste("another question".into()), enter(true), enter(false)]);
+        assert_eq!(*draft.borrow(), "another question\n");
+        assert_eq!(sent.borrow().len(), 2);
+
+        ui.key(egui::Key::A, egui::Modifiers::COMMAND);
+        ui.type_text("/summarize");
+        let backspace =
+            egui::Event::Key { key: egui::Key::Backspace, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        ui.frame_through(vec![backspace, enter(true), enter(false)]);
+        assert_eq!(*draft.borrow(), "/summariz\n");
+        assert_eq!(sent.borrow().len(), 2);
+
+        ui.key(egui::Key::A, egui::Modifiers::COMMAND);
+        ui.type_text("replace this selection");
+        ui.key(egui::Key::A, egui::Modifiers::COMMAND);
+        ui.key(egui::Key::Enter, egui::Modifiers::NONE);
+        assert_eq!(*draft.borrow(), "\n");
+        ui.type_text("continue");
+        assert_eq!(*draft.borrow(), "\ncontinue");
+
+        // With a later native paste in this batch, keep exactly the native multiline behavior.
+        ui.key(egui::Key::A, egui::Modifiers::COMMAND);
+        ui.key(egui::Key::Backspace, egui::Modifiers::NONE);
+        let events = vec![enter(true), enter(false), egui::Event::Paste("/summarize".into())];
+        note_return_order(ui.ctx(), &events);
+        ui.frame_through(events);
+        assert_eq!(sent.borrow().len(), 2);
+        assert!(draft.borrow().contains("/summarize"));
+        assert_eq!(draft.borrow().matches('\n').count(), 1);
+
+        let events = vec![egui::Event::Text("first".into()), enter(true), enter(false), egui::Event::Text("second".into())];
+        ui.key(egui::Key::A, egui::Modifiers::COMMAND);
+        note_return_order(ui.ctx(), &events);
+        ui.frame_through(events);
+        assert_eq!(*draft.borrow(), "first\nsecond");
+        assert_eq!(sent.borrow().len(), 2);
+    }
+
+    #[test]
+    fn choosing_a_completion_positions_the_native_caret_after_the_command() {
+        use craft::ui::testing::Fixture;
+        use std::cell::{Cell, RefCell};
+        use std::rc::Rc;
+
+        let button = Rc::new(Cell::new(egui::Pos2::ZERO));
+        let draft = Rc::new(RefCell::new(String::new()));
+        let (click_at, input) = (Rc::clone(&button), Rc::clone(&draft));
+        let mut focus = true;
+        let mut ui = Fixture::new(move |ui| {
+            let completion = ui.button("Complete");
+            click_at.set(completion.rect.center());
+            let mut text = input.borrow_mut();
+            if completion.clicked() {
+                *text = "/summarize ".into();
+                focus = true;
+            }
+            question_field(ui, &mut text, DocId(1), Service::Local, 0, &mut focus, completion.clicked());
+        });
+        ui.settle();
+        ui.type_text("/su");
+        ui.click_at(button.get());
+        ui.type_text("分为两点");
+        assert_eq!(*draft.borrow(), "/summarize 分为两点");
+        ui.key(egui::Key::ArrowLeft, egui::Modifiers::NONE);
+        ui.type_text("个");
+        assert_eq!(*draft.borrow(), "/summarize 分为两个点");
+    }
+
+    #[test]
     fn quick_command_return_uses_the_modifiers_at_keydown() {
         use craft::ui::testing::Fixture;
         use std::cell::Cell;
@@ -572,7 +762,7 @@ mod tests {
         let focus_other = Rc::new(Cell::new(false));
         let move_focus = Rc::clone(&focus_other);
         let mut fixture = Fixture::new(move |ui| {
-            if question_field(ui, &mut draft, DocId(1), Service::Local, 0, &mut focus).submit {
+            if question_field(ui, &mut draft, DocId(1), Service::Local, 0, &mut focus, false).submit {
                 observed.set(observed.get() + 1);
                 ui.ctx().request_discard("Recalculate the new conversation height");
             }

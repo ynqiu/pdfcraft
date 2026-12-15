@@ -3,7 +3,7 @@ use craft::ui::runtime::env::Env;
 use craft::ui::style::rgba_color;
 use egui::{Align, Button, Frame, Label, Layout, Margin, RichText, Stroke, Ui, vec2};
 
-use super::{Conversation, DocId, Service, Source, question_field};
+use super::{Conversation, DocId, Service, Source, question_field, slash};
 
 pub(super) struct Composer<'a> {
     pub doc: DocId,
@@ -32,6 +32,22 @@ impl Composer<'_> {
         if let Some(note) = self.note {
             ui.add(Label::new(RichText::new(note).size(12.0)).wrap());
         }
+        // Keep the command list next to the field and out of the empty transcript.
+        let mut completion = None;
+        for cmd in slash::completions(&chat.draft) {
+            let label = format!("{}   {}", cmd.name(), cmd.description(self.source.selection.is_some()));
+            if ui.add(Button::new(label).frame_when_inactive(false).wrap()).clicked() {
+                completion = Some(cmd);
+            }
+        }
+        let completed = completion.filter(|_| !ui.is_sizing_pass());
+        if let Some(cmd) = completed {
+            chat.draft = format!("{} ", cmd.name());
+            *focus = true;
+        }
+        if !self.configured && slash::is_command(&chat.draft) {
+            ui.add(Label::new(tl!("Choose a model in Model settings to run this command.")).wrap());
+        }
         ui.add_space(2.0);
         let edge = rgba_color(colors.line.control_edge);
         let mut card = Frame::new()
@@ -42,16 +58,17 @@ impl Composer<'_> {
             .begin(ui);
         let editor = &mut card.content_ui;
         editor.set_width(editor.available_width());
-        let edit = question_field(editor, &mut chat.draft, self.doc, self.service, self.epoch, focus);
+        let edit = question_field(editor, &mut chat.draft, self.doc, self.service, self.epoch, focus, completed.is_some());
         let submit = editor
             .horizontal(|ui| {
                 self.attachment(ui, chat);
-                let ready = self.configured
+                let ready = slash::completions(&chat.draft).next().is_none()
+                    && self.configured
                     && (self.has_layer || self.forced_image || chat.include_image)
                     && chat.pending.is_none()
                     && !chat.draft.trim().is_empty();
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let clicked = send_button(ui, ready);
+                    let clicked = send_button(ui, ready, slash::is_command(&chat.draft));
                     !ui.is_sizing_pass() && ready && (clicked || edit.submit)
                 })
                 .inner
@@ -86,7 +103,7 @@ impl Composer<'_> {
 }
 
 /// Keep the send control square even when the platform gives text buttons a larger intrinsic width.
-fn send_button(ui: &mut Ui, ready: bool) -> bool {
+fn send_button(ui: &mut Ui, ready: bool, command: bool) -> bool {
     let env = Env::of(ui);
     let colors = &env.tokens.color;
     let fill = rgba_color(if ready { colors.accent.strong } else { colors.state.disabled_fill });
@@ -99,6 +116,12 @@ fn send_button(ui: &mut Ui, ready: bool) -> bool {
     ui.painter().line_segment([center + vec2(0.0, 5.5), tip], stroke);
     ui.painter().line_segment([tip + vec2(-4.6, 4.6), tip], stroke);
     ui.painter().line_segment([tip, tip + vec2(4.6, 4.6)], stroke);
-    let tooltip = if cfg!(target_os = "macos") { tl!("Send (⌘Return)") } else { tl!("Send (Ctrl+Enter)") };
+    let tooltip = if command {
+        tl!("Run command (Enter)")
+    } else if cfg!(target_os = "macos") {
+        tl!("Send (⌘Return)")
+    } else {
+        tl!("Send (Ctrl+Enter)")
+    };
     response.on_hover_text(tooltip).clicked()
 }

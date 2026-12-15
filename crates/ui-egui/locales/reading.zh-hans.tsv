@@ -66,7 +66,7 @@
 	Ollama reached its output limit. Ask for a shorter answer or select a smaller passage.	Ollama 已达到输出长度上限。请要求更简短的回答，或缩小选区后重试。
 	Enter the provider’s model ID	输入服务商提供的模型 ID
 	Paste an API key	粘贴 API 密钥
-	Ask about this page…	问问这一页…
+	Ask a question, or type / for commands…	提问，或输入 / 查看命令…
 	Fetch available models	获取可用模型
 	Refresh available models	刷新可用模型
 	Retry fetching models	重试获取模型
@@ -89,3 +89,9 @@
 	Send (Ctrl+Enter)	发送（Ctrl+Enter）
 	Explain terms	解释术语
 	Explain the key terms on this page.	请解释本页的关键术语。
+	Run command (Enter)	执行命令（回车）
+	Choose a model in Model settings to run this command.	在「模型设置」中选好模型，即可运行命令。
+	Summarize the main points of this page.	请概括本页的要点。
+	Summarize the main points of the selected passage.	请概括所选文字的要点。
+	Use the selected passage to explain the following.	请结合所选文字解释以下内容。
+	Use this page to explain the following.	请结合本页解释以下内容。

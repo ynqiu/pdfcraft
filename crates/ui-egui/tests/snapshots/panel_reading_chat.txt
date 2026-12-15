@@ -17,8 +17,6 @@ TabPanel "Reading assistant"
   TextInput
   Button "Fetch available models"
   Label = "Credentials stay in memory. Changing the URL or key starts a new conversation for this service."
-  Button "Summarize page"
-  Button "Explain terms"
   Group "Actions"
     Label = "Page 1 · Page text"
     MultilineTextInput "Question"

@@ -73,12 +73,10 @@ impl RemoteModels {
             State::Ready { ids, .. } if ids.is_empty() => {
                 ui.weak(tl!("This service listed no models. Enter a model ID above."));
             }
-            State::Ready { ids, expanded } => {
-                if model_choices(ui, ids, &mut self.filter, selected) {
-                    *expanded = false;
-                    self.filter.clear();
-                    return true;
-                }
+            State::Ready { ids, expanded } if model_choices(ui, ids, &mut self.filter, selected) => {
+                *expanded = false;
+                self.filter.clear();
+                return true;
             }
             _ => {}
         }

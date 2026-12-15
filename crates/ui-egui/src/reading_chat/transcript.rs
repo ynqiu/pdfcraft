@@ -3,12 +3,15 @@ use craft::behavior::IconId;
 use craft::ui::buttons::IconButton;
 use craft::ui::contract::{Props as _, Show as _};
 use egui::text::{LayoutJob, TextFormat};
-use egui::{Align, Button, Frame, Label, Layout, Margin, RichText, Ui};
+use egui::{Align, Frame, Label, Layout, Margin, RichText, Ui};
 
 use super::{Conversation, Source, Turn};
 
 impl Conversation {
-    pub(super) fn transcript(&mut self, ui: &mut Ui, generation: u64, has_selection: bool, focus_requested: &mut bool) -> Option<Source> {
+    pub(super) fn transcript(&self, ui: &mut Ui, generation: u64) -> Option<Source> {
+        if self.turns.is_empty() {
+            return None;
+        }
         let height = ui.available_rect_before_wrap().intersect(ui.clip_rect()).height().max(0.0);
         let mut jump = None;
         egui::ScrollArea::vertical()
@@ -16,36 +19,10 @@ impl Conversation {
             .max_height(height)
             .min_scrolled_height(0.0)
             .auto_shrink([false, false])
-            .stick_to_bottom(!self.turns.is_empty())
+            .stick_to_bottom(true)
             .show(ui, |ui| {
                 Frame::new().inner_margin(Margin::symmetric(12, 10)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    if self.turns.is_empty() && self.draft.trim().is_empty() {
-                        // In a tall pane, put the shortcuts near the upper middle. Leave all
-                        // of a small viewport to the buttons and let them scroll if necessary.
-                        ui.add_space(((height - 98.0) * 0.38).max(0.0));
-                        let choices = if has_selection {
-                            [
-                                (tl!("Summarize selection"), tl!("Summarize the main points.")),
-                                (tl!("Explain selected text"), tl!("Explain the selected passage.")),
-                            ]
-                        } else {
-                            [
-                                (tl!("Summarize page"), tl!("Summarize the main points.")),
-                                (tl!("Explain terms"), tl!("Explain the key terms on this page.")),
-                            ]
-                        };
-                        ui.vertical_centered(|ui| {
-                            let width = ui.available_width().min(192.0);
-                            for (label, prompt) in choices {
-                                if suggestion(ui, label, width) && !ui.is_sizing_pass() {
-                                    self.draft = prompt.to_owned();
-                                    *focus_requested = true;
-                                    ui.ctx().request_repaint();
-                                }
-                            }
-                        });
-                    }
                     for (i, turn) in self.turns.iter().enumerate() {
                         if i > 0 {
                             ui.add_space(12.0);
@@ -60,15 +37,6 @@ impl Conversation {
             });
         jump
     }
-}
-
-fn suggestion(ui: &mut Ui, label: &str, width: f32) -> bool {
-    let button = Button::new(RichText::new(label).font(egui::FontId::proportional(13.0)).color(ui.visuals().text_color()))
-        .min_size(egui::vec2(width, 32.0))
-        .stroke((1.0, ui.visuals().widgets.noninteractive.bg_stroke.color))
-        .corner_radius(8)
-        .wrap();
-    ui.add(button).clicked()
 }
 
 fn exchange(ui: &mut Ui, turn: &Turn, generation: u64) -> Option<Source> {
@@ -135,40 +103,12 @@ fn answer_layout(answer: &str, ink: egui::Color32) -> LayoutJob {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::{Cell, RefCell};
+    use std::cell::Cell;
     use std::rc::Rc;
 
     use craft::ui::testing::Fixture;
 
     use super::*;
-    use crate::reading_chat::{Service, question_field};
-    use pdfcraft_engine::DocId;
-
-    #[test]
-    fn selection_shortcut_fills_and_focuses_the_draft_without_sending() {
-        let chat = Rc::new(RefCell::new(Conversation::default()));
-        let active = Rc::clone(&chat);
-        let has_selection = Rc::new(Cell::new(false));
-        let selection = Rc::clone(&has_selection);
-        let mut wants_focus = false;
-        let mut fixture = Fixture::new(move |ui| {
-            let mut chat = active.borrow_mut();
-            assert!(!question_field(ui, &mut chat.draft, DocId(1), Service::Local, 0, &mut wants_focus).submit);
-            chat.transcript(ui, 1, selection.get(), &mut wants_focus);
-        });
-        fixture.settle();
-        assert!(fixture.by_label(tl!("Summarize page")).is_some());
-        assert!(fixture.by_label(tl!("Explain terms")).is_some());
-        assert!(fixture.by_label(tl!("Explain selected text")).is_none());
-        has_selection.set(true);
-        fixture.idle(2);
-        let explain = fixture.by_label(tl!("Explain selected text")).unwrap();
-        fixture.click(&explain).idle(2);
-        assert_eq!(chat.borrow().draft, tl!("Explain the selected passage."));
-        fixture.type_text("?");
-        assert!(chat.borrow().draft.contains('?'), "typing reaches the question field after choosing the shortcut");
-        assert!(chat.borrow().turns.is_empty());
-    }
 
     #[test]
     fn copying_a_reply_keeps_its_paragraphs_and_its_earlier_source_is_inactive() {
@@ -180,9 +120,9 @@ mod tests {
         let revision = Rc::clone(&generation);
         let jumped = Rc::new(Cell::new(None));
         let target = Rc::clone(&jumped);
-        let mut chat = Conversation { turns: vec![turn], ..Default::default() };
+        let chat = Conversation { turns: vec![turn], ..Default::default() };
         let mut fixture = Fixture::new(move |ui| {
-            if let Some(source) = chat.transcript(ui, revision.get(), false, &mut false) {
+            if let Some(source) = chat.transcript(ui, revision.get()) {
                 target.set(Some(source.page));
             }
         });
