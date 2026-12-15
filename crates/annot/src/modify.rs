@@ -353,12 +353,15 @@ pub fn set_contents(doc: &mut Document, page: usize, index: usize, text: &str, m
 /// top edge stay and the height fits the wrapped lines, as at creation. `None` keeps the old
 /// rectangle (the box can't be measured, so only the appearance is redrawn).
 fn fitted_box(doc: &Document, r: ObjRef, text: &str) -> Option<[f64; 4]> {
-    let d = annot_dict(doc, r);
+    fitted_text_box(doc, &annot_dict(doc, r), text)
+}
+
+fn fitted_text_box(doc: &Document, d: &Dict, text: &str) -> Option<[f64; 4]> {
     let nums = |key: &[u8]| -> Option<Vec<f64>> { d.get(key)?.as_array()?.iter().map(|o| o.as_f64()).collect() };
     // Measured in the face and size the text is drawn in (`/DA`, or `/DS` where it sets one).
-    let TextStyle { face, size, .. } = text_style::text_style(&d, text_style::dr_face(doc, &d));
+    let TextStyle { face, size, .. } = text_style::text_style(d, text_style::dr_face(doc, d));
     let measure = |s: &str, size: f64| appearance::text_width_in(face, s, size);
-    let pad = 2.0 + border_width_of(&d);
+    let pad = 2.0 + border_width_of(d);
     let rect = nums(b"Rect").filter(|v| v.len() == 4 && v.iter().all(|x| x.is_finite()))?;
     let rect = [rect[0], rect[1], rect[2], rect[3]];
     // A callout re-fits its text box (`/Rect` inset by `/RD`); the leader line keeps its place.
@@ -367,10 +370,11 @@ fn fitted_box(doc: &Document, r: ObjRef, text: &str) -> Option<[f64; 4]> {
         let rd = nums(b"RD").filter(|v| v.len() == 4 && v.iter().all(|x| *x >= 0.0))?;
         [rect[0] + rd[0], rect[1] + rd[1], rect[2] - rd[2], rect[3] - rd[3]]
     } else {
-        text_box_of(&d).unwrap_or(rect)
+        text_box_of(d).unwrap_or(rect)
     };
-    let (x0, top) = (tb[0].min(tb[2]), tb[1].max(tb[3]));
-    let w = tb[2] - tb[0];
+    let turn = if d.contains(b"CL") { 0 } else { appearance::text_turn(d) };
+    let [x0, y0, x1, y1] = normalize(tb);
+    let w = if matches!(turn, 90 | 270) { y1 - y0 } else { x1 - x0 };
     let w = if w.is_finite() && w >= 1.0 {
         w
     } else {
@@ -379,7 +383,41 @@ fn fitted_box(doc: &Document, r: ObjRef, text: &str) -> Option<[f64; 4]> {
         (longest + 2.0 * pad + 4.0).clamp(40.0, 300.0)
     };
     let height = appearance::text_lines_height(&pdfcraft_fonts::wrap_with(text, size, (w - 2.0 * pad).max(1.0), measure), size);
-    Some([x0, top - height - 2.0 * pad - 2.0, x0 + w, top])
+    let h = height + 2.0 * pad + 2.0;
+    // Keep the displayed top-left corner fixed as the lines grow down on a turned page.
+    Some(match turn {
+        90 => [x0, y0, x0 + h, y0 + w],
+        180 => [x1 - w, y0, x1, y0 + h],
+        270 => [x1 - h, y1 - w, x1, y1],
+        _ => [x0, y1 - h, x0 + w, y1],
+    })
+}
+
+/// Earlier point-placed text boxes were sized with Helvetica's question mark for each Han
+/// glyph. Match both dimensions of that automatic size before making room for the recovered
+/// lines. A drawn or resized box keeps its authored dimensions.
+pub(crate) fn refit_legacy_chinese_box(doc: &Document, d: &Dict) -> Option<Dict> {
+    let tb = text_box_of(d)?;
+    let text = d.get(b"Contents")?.as_string()?.to_text();
+    let TextStyle { size, .. } = text_style::text_style(d, text_style::dr_face(doc, d));
+    let legacy_measure = |s: &str, size: f64| pdfcraft_fonts::shaped_text::thai_width(s, size, |s, size| Std14::Helvetica.text_width(s, size));
+    let old_width = (text.lines().map(|l| legacy_measure(l, size)).fold(0.0, f64::max) + 8.0).clamp(40.0, 300.0);
+    let old_lines = pdfcraft_fonts::wrap_with(&text, size, old_width - 4.0, legacy_measure);
+    let old_height = old_lines.len().max(1) as f64 * size * 1.2 + 6.0;
+    let sides = |tb: [f64; 4]| {
+        if d.contains(b"CL") { (tb[2] - tb[0], tb[3] - tb[1]) } else { displayed_sides(d, tb) }
+    };
+    let (w, h) = sides(tb);
+    if (w - old_width).abs() > 0.01 || (h - old_height).abs() > 0.01 {
+        return None;
+    }
+    let fit = fitted_text_box(doc, d, &text)?;
+    if sides(fit).1 <= h + 0.01 || !finite(&fit) {
+        return None;
+    }
+    let mut placed = d.clone();
+    write_text_box_geometry(doc, &mut placed, fit, None);
+    Some(placed)
 }
 
 /// Reply to a comment; returns the reply's index in the page's `/Annots`.
@@ -1075,10 +1113,28 @@ fn place_text_box(doc: &mut Document, r: ObjRef, rect: [f64; 4], lead: Option<&[
     if !new_text {
         refuse_foreign_text(doc, &d)?;
     }
+    let mut placed = d.clone();
+    write_text_box_geometry(doc, &mut placed, rect, lead);
+    touch(&mut placed, meta);
+    doc.set(r, Object::Dict(placed));
+    let before = d;
+    if new_text {
+        if let Err(e) = draw_appearance(doc, r) {
+            doc.set(r, Object::Dict(before));
+            return Err(e);
+        }
+        Ok(())
+    } else {
+        redraw_or_restore(doc, r, before)
+    }
+}
+
+/// Place the inner text box and its leader together, for both edits and recovered appearances.
+fn write_text_box_geometry(doc: &Document, d: &mut Dict, rect: [f64; 4], lead: Option<&[[f64; 2]]>) {
     // A callout's rectangle is its text box: `/Rect` grows to hold the leader line. A four-number
     // `/CL` (no knee) stays four numbers unless `lead` adds a knee.
-    let old_line = callout_line(doc, &d);
-    let old_box = callout_text_box(doc, &d);
+    let old_line = callout_line(doc, d);
+    let old_box = callout_text_box(doc, d);
     let old_end = old_line.as_deref().and_then(<[[f64; 2]]>::last).copied();
     // An arrow point alone moves the arrow: a knee the line has stays where it is.
     let kept: [[f64; 2]; 2];
@@ -1126,38 +1182,25 @@ fn place_text_box(doc: &mut Document, r: ObjRef, rect: [f64; 4], lead: Option<&[
     let (outer, cl) = match line.as_deref() {
         Some(line @ [lead @ .., _]) => {
             // The end is on the box, so only the arrow point and the knee need room around them.
-            let pad = border_width_of(&d) / 2.0 + appearance::arrow_size(border_width_of(&d)) + 1.0;
+            let pad = border_width_of(d) / 2.0 + appearance::arrow_size(border_width_of(d)) + 1.0;
             let lead_box = grow(bounds(lead.iter().copied()).unwrap_or_default(), pad);
             ([rect[0].min(lead_box[0]), rect[1].min(lead_box[1]), rect[2].max(lead_box[2]), rect[3].max(lead_box[3])], Some(line.concat()))
         }
         _ => (rect, None),
     };
-    let (shape, width) = (BorderShape::of(&d), border_width_of(&d));
+    let (shape, width) = (BorderShape::of(d), border_width_of(d));
     let free_text = d.name(b"Subtype") == Some(b"FreeText");
-    doc.update_dict(r, |d| {
-        d.set(b"Rect".to_vec(), num_array(&outer));
-        match &cl {
-            Some(l) => {
-                d.set(b"CL".to_vec(), num_array(l));
-                d.set(b"RD".to_vec(), num_array(&[rect[0] - outer[0], rect[1] - outer[1], outer[2] - rect[2], outer[3] - rect[3]]));
-            }
-            // An oval or a circle goes around the text box again.
-            None if free_text => shape_text_box(d, rect, shape, width),
-            None => {
-                d.remove(b"RD");
-            }
+    d.set(b"Rect".to_vec(), num_array(&outer));
+    match &cl {
+        Some(l) => {
+            d.set(b"CL".to_vec(), num_array(l));
+            d.set(b"RD".to_vec(), num_array(&[rect[0] - outer[0], rect[1] - outer[1], outer[2] - rect[2], outer[3] - rect[3]]));
         }
-        touch(d, meta);
-    })?;
-    let before = d;
-    if new_text {
-        if let Err(e) = draw_appearance(doc, r) {
-            doc.set(r, Object::Dict(before));
-            return Err(e);
+        // An oval or a circle goes around the text box again.
+        None if free_text => shape_text_box(d, rect, shape, width),
+        None => {
+            d.remove(b"RD");
         }
-        Ok(())
-    } else {
-        redraw_or_restore(doc, r, before)
     }
 }
 

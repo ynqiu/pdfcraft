@@ -35,8 +35,7 @@ pub(crate) fn draw_appearance(doc: &mut Document, r: ObjRef) -> Result<(), Annot
     let subtype = String::from_utf8_lossy(d.name(b"Subtype").unwrap_or_default()).into_owned();
     let page = appearance::is_drawn_from_points(&d).then(|| page_box_listing(doc, r)).flatten();
     let direct = with_direct_values(doc, &d);
-    let Some(stream) = build_appearance(doc, &d, &direct, page) else { return Err(AnnotError::Unsupported(subtype)) };
-    let built = Built::new(stream, &direct);
+    let Some(built) = build_fitted_appearance(doc, &d, &direct, page) else { return Err(AnnotError::Unsupported(subtype)) };
     apply_appearance(doc, r, &d, built)
 }
 
@@ -52,8 +51,7 @@ pub(crate) fn can_draw(doc: &Document, d: &Dict) -> bool {
 pub(crate) fn build_listed_by(doc: &Document, d: &Dict, page: ObjRef) -> Option<Built> {
     let crop = appearance::is_drawn_from_points(d).then(|| page_with_inherited_boxes(doc, page).crop(doc));
     let direct = with_direct_values(doc, d);
-    let stream = build_appearance(doc, d, &direct, crop)?;
-    Some(Built::new(stream, &direct))
+    build_fitted_appearance(doc, d, &direct, crop)
 }
 
 /// Store an appearance [`build_listed_by`] built from `d` on the annotation `r`.
@@ -125,6 +123,29 @@ fn build_appearance(doc: &Document, d: &Dict, direct: &Dict, page: Option<[f64; 
         }
     }
     Some(stream)
+}
+
+fn recoverable_chinese(d: &Dict) -> bool {
+    d.name(b"Subtype") == Some(b"FreeText") && pdfcraft_fonts::undrawn_mark(d).is_some_and(pdfcraft_fonts::chinese_has)
+}
+
+/// A recovered drawing and the matching box geometry. Keep the geometry with the cached
+/// stream so that a display refresh maps it to the same rectangle as the initial repair.
+fn build_fitted_appearance(doc: &Document, d: &Dict, direct: &Dict, page: Option<[f64; 4]>) -> Option<Built> {
+    let refit = recoverable_chinese(d).then(|| super::modify::refit_legacy_chinese_box(doc, direct)).flatten();
+    let layout = refit.as_ref().unwrap_or(direct);
+    let stream = build_appearance(doc, d, layout, page)?;
+    let mut built = Built::new(stream, layout);
+    if let Some(refit) = refit {
+        let mut geometry = Dict::default();
+        for key in [b"Rect".as_slice(), b"RD", b"CL"] {
+            if let Some(value) = refit.get(key) {
+                geometry.set(key.to_vec(), value.clone());
+            }
+        }
+        built.recovered_geometry = Some(Box::new(geometry));
+    }
+    Some(built)
 }
 
 /// Entries that link the annotation to other objects rather than describe how it looks: left as
@@ -273,6 +294,8 @@ pub(crate) struct Built {
     /// Points (/QuadPoints, /L, /Vertices, /InkList) past /Rect: its appearance covers them, so
     /// /Rect does too.
     markup_rect: Option<[f64; 4]>,
+    /// The updated rectangle and, for a callout, its insets and leader attachment.
+    recovered_geometry: Option<Box<Dict>>,
 }
 
 impl Built {
@@ -282,7 +305,7 @@ impl Built {
             .then(|| direct.get(b"Rect")?.as_array()?.iter().map(|o| o.as_f64()).collect::<Option<Vec<f64>>>())
             .flatten();
         let markup_rect = appearance::widened_rect(direct, &stream);
-        Built { stream, missing, rect, markup_rect }
+        Built { stream, missing, rect, markup_rect, recovered_geometry: None }
     }
 }
 
@@ -290,7 +313,7 @@ impl Built {
 fn apply_appearance(doc: &mut Document, r: ObjRef, d: &Dict, built: Built) -> Result<(), AnnotError> {
     // `missing`: characters the standard fonts can't draw came out as `?`; the annotation is
     // marked with the first.
-    let Built { mut stream, missing, rect, markup_rect } = built;
+    let Built { mut stream, missing, rect, markup_rect, recovered_geometry } = built;
     // A text box's Thai glyphs are streams of their own.
     pdfcraft_fonts::shaped_text::store_streams(doc, &mut stream.dict);
     let ap = doc.add(Object::Stream(stream));
@@ -311,6 +334,11 @@ fn apply_appearance(doc: &mut Document, r: ObjRef, d: &Dict, built: Built) -> Re
         d.set(b"AP".to_vec(), Object::Dict(apd));
         if let Some(rect) = icon_rect.or(markup_rect) {
             d.set(b"Rect".to_vec(), num_array(&rect));
+        }
+        if let Some(geometry) = recovered_geometry {
+            for (key, value) in geometry.iter() {
+                d.set(key.clone(), value.clone());
+            }
         }
         d.remove(b"AS");
         pdfcraft_fonts::set_undrawn_mark(d, missing);
@@ -410,8 +438,7 @@ pub fn with_missing_appearances_cached(doc: &Document, cache: &mut AppearanceCac
             let has_normal = d.get(b"AP").is_some_and(|ap| doc.resolve(ap).as_dict().is_some_and(|ap| ap.contains(b"N")));
             // Older PdfCraft versions kept the original Han text in Contents but marked its
             // question-mark appearance. Rebuild that drawing in the display copy as well.
-            let can_repair = d.name(b"Subtype") == Some(b"FreeText") && pdfcraft_fonts::undrawn_mark(&d).is_some_and(pdfcraft_fonts::chinese_has);
-            if has_normal && !can_repair {
+            if has_normal && !recoverable_chinese(&d) {
                 continue;
             }
             let crop = appearance::is_drawn_from_points(&d)
@@ -430,8 +457,10 @@ pub fn with_missing_appearances_cached(doc: &Document, cache: &mut AppearanceCac
                 appearance::display_stamp(&bare)
             };
             let direct = with_direct_values_within(doc, &d, &mut budget);
-            let Some(stream) = build_appearance(doc, &d, &direct, crop).or_else(other_stamp) else { continue };
-            let built = Built::new(stream, &direct);
+            let Some(built) = build_fitted_appearance(doc, &d, &direct, crop).or_else(|| other_stamp().map(|stream| Built::new(stream, &direct)))
+            else {
+                continue;
+            };
             cache.insert(r, crop, &built);
             // Fails only when `r` isn't a dictionary, which the build just ruled out.
             apply_appearance(copy.get_or_insert_with(|| doc.clone()), r, &d, built).ok();

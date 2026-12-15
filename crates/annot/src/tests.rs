@@ -3125,6 +3125,66 @@ fn chinese_free_text_embeds_drawable_glyphs_and_survives_editing_and_reopening()
     assert!(!ap_content(&saved, d).contains('?'));
 }
 
+/// The original one-click box for six 12 pt Han characters was only 48.032 × 20.4 pt:
+/// enough for six Helvetica question marks, but only the first of the two real lines.
+#[test]
+fn recovering_an_old_automatic_chinese_box_keeps_all_lines_in_view() {
+    let content = "中文批注测试";
+    if !content.chars().all(pdfcraft_fonts::chinese_has) {
+        return;
+    }
+    let narrow = [100.0, 123.6, 148.032, 144.0];
+    let turned = [100.0, 144.0, 120.4, 192.032];
+    let manual = [100.0, 124.0, 155.0, 144.0];
+    let tip = [65.0, 110.0];
+    for (shape, turn, expected) in [
+        (Shape::TextBox { rect: narrow, font_size: 12.0 }, 0, narrow),
+        (Shape::Typewriter { rect: turned, font_size: 12.0 }, 90, turned),
+        (Shape::Callout { rect: narrow, knee: [85.0, 133.0], point: tip, font_size: 12.0, ending: LineEnding::OpenArrow }, 0, narrow),
+        (Shape::TextBox { rect: manual, font_size: 12.0 }, 0, manual),
+    ] {
+        let mut doc = fixture();
+        let mut annotation = new(0, shape);
+        annotation.style.width = 0.0;
+        annotation.contents = content.into();
+        let index = add_annotation(&mut doc, &annotation, &meta("old-box")).unwrap();
+        let (_, r) = annot_ref(&mut doc, 0, index).unwrap();
+        doc.update_dict(r, |d| {
+            pdfcraft_fonts::set_undrawn_mark(d, Some('中'));
+            d.set(b"PCTextRotate".to_vec(), Object::Int(turn));
+        })
+        .unwrap();
+        let old = text_box_of(&annot_dict(&doc, r)).unwrap();
+        let mut cache = AppearanceCache::default();
+        for _ in 0..2 {
+            let shown = with_missing_appearances_cached(&doc, &mut cache).unwrap();
+            let d = annot_dict(&shown, r);
+            let tb = text_box_of(&d).unwrap();
+            if expected == manual {
+                assert_eq!(tb, old, "a manually sized text box keeps its dimensions");
+            } else if turn == 90 {
+                assert_eq!([tb[0], tb[1], tb[3]], [old[0], old[1], old[3]]);
+                assert!(tb[2] - tb[0] >= 2.0 * 12.0 * 1.2, "both lines fit down the turned page: {tb:?}");
+            } else {
+                assert_eq!([tb[0], tb[2], tb[3]], [old[0], old[2], old[3]]);
+                assert!(tb[3] - tb[1] >= 2.0 * 12.0 * 1.2, "both lines fit at the original width: {tb:?}");
+            }
+            if let Some(line) = super::modify::callout_line(&shown, &d) {
+                assert_eq!(line.first(), Some(&tip), "the callout still points at the same place");
+            }
+        }
+        assert!(cache.hits() > 0);
+        assert_eq!(text_box_of(&annot_dict(&doc, r)), Some(old), "only the display copy was changed on open");
+        if expected != manual {
+            set_contents(&mut doc, 0, index, "修改批注测试", &meta("edited")).unwrap();
+            let saved = reopen(&doc);
+            let saved_box = text_box_of(&annot_dict(&saved, r)).unwrap();
+            let h = if turn == 90 { saved_box[2] - saved_box[0] } else { saved_box[3] - saved_box[1] };
+            assert!(h >= 2.0 * 12.0 * 1.2, "both edited lines fit on reopening");
+        }
+    }
+}
+
 /// Content edits rebuild the display copy on every commit but leave annotations alone: the
 /// cached appearance is drawn once and reused after that, byte-identical.
 #[test]
