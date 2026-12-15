@@ -16,7 +16,7 @@ TabPanel "Reading assistant"
   TextInput "Model ID"
   TextInput
   Button "Fetch available models"
-  Label = "Credentials stay in memory. Changing the URL or key starts a new conversation for this service."
+  Label = "Click Done to remember this connection. On macOS, this also saves the API key in the Keychain. Clear the key and click Done to forget it."
   Group "Actions"
     Label = "Page 1 · Page text"
     MultilineTextInput "Question"

@@ -32,7 +32,7 @@ fn loopback(url: &Url) -> bool {
     }
 }
 
-fn endpoint(base: &str) -> Result<Url, String> {
+pub(super) fn endpoint(base: &str) -> Result<Url, String> {
     let base = base.trim();
     let (_, rest) = base.split_once("://").ok_or_else(invalid_url)?;
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();

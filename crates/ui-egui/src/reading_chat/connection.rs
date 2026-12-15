@@ -5,7 +5,8 @@ use craft::ui::text::TextField;
 use super::remote_models::RemoteModels;
 use super::{compatible, ollama};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(super) enum Service {
     #[default]
     Local,
@@ -14,15 +15,22 @@ pub(super) enum Service {
 
 #[derive(Clone)]
 pub(super) struct Connection {
-    url: String,
-    model: String,
-    key: String,
+    pub(super) url: String,
+    pub(super) model: String,
+    pub(super) key: zeroize::Zeroizing<String>,
+    pub(super) key_edited: bool,
     key_field_epoch: u64,
 }
 
 impl Default for Connection {
     fn default() -> Self {
-        Self { url: String::from("https://api.openai.com/v1"), model: String::new(), key: String::new(), key_field_epoch: 0 }
+        Self {
+            url: super::model_settings::DEFAULT_BASE_URL.to_owned(),
+            model: String::new(),
+            key: Default::default(),
+            key_edited: false,
+            key_field_epoch: 0,
+        }
     }
 }
 
@@ -32,21 +40,28 @@ pub(super) struct SettingsEdits {
 }
 
 impl Connection {
+    pub(super) fn replace_key(&mut self, key: zeroize::Zeroizing<String>) {
+        self.key = key;
+        self.key_edited = false;
+        self.key_field_epoch = self.key_field_epoch.wrapping_add(1);
+    }
+
     pub(super) fn settings(&mut self, ui: &mut egui::Ui, models: &mut RemoteModels) -> SettingsEdits {
         let mut changed = setting(ui, tl!("Base URL"), "https://api.example.com/v1", &mut self.url, 2048, None);
         if changed {
             // The new destination receives a fresh password editor, including its undo history.
-            self.key.clear();
-            self.key_field_epoch = self.key_field_epoch.wrapping_add(1);
+            self.replace_key(Default::default());
         }
-        changed |= setting(ui, tl!("API key (optional)"), tl!("Paste an API key"), &mut self.key, 4096, Some(self.key_field_epoch));
+        let key_changed = setting(ui, tl!("API key (optional)"), tl!("Paste an API key"), &mut self.key, 4096, Some(self.key_field_epoch));
+        self.key_edited |= key_changed;
+        changed |= key_changed;
         if changed {
             // Drop the receiver as well as the visible list. A late reply belongs to the old credentials.
             *models = RemoteModels::default();
         }
         setting(ui, tl!("Model ID"), tl!("Enter the provider’s model ID"), &mut self.model, 256, None);
         let picked = models.show(ui, &self.url, &self.key, &mut self.model);
-        ui.small(tl!("Credentials stay in memory. Changing the URL or key starts a new conversation for this service."));
+        ui.small(tl!("Click Done to remember this connection. On macOS, this also saves the API key in the Keychain. Clear the key and click Done to forget it."));
         SettingsEdits { credentials_changed: changed, picked_model: picked }
     }
 
@@ -145,7 +160,7 @@ mod tests {
         let key = ui.by_label("API key (optional)").unwrap();
         ui.click(&key);
         ui.frame_through(vec![egui::Event::Paste("example-only".into())]);
-        assert!(connection.borrow().key == "example-only");
+        assert!(connection.borrow().key.as_str() == "example-only");
         assert_eq!(ui.tree().value_of(key.node), None);
         assert_eq!(changes.get(), 2);
 

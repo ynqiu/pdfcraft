@@ -191,6 +191,7 @@ impl PdfCraftApp {
             app.desktop_toolbar_layout = true;
             app.dock = Arc::new(side_panels::desktop_workspace(app.rail_side));
         }
+        app.reading_chat.restore_model_settings();
         app.file_panels = Some(panels);
         app
     }

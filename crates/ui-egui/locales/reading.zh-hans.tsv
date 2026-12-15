@@ -81,6 +81,8 @@
 	Done	完成
 	Summarize page	概括本页
 	Summarize selection	概括所选文字
+	Pre-submission review of selection in English	投稿前预审 · 选中文字（英文）
+	Pre-submission review of this page in English	投稿前预审 · 本页（英文）
 	Explain selected text	解释所选文字
 	Explain the selected passage.	请解释所选文字。
 	Copy answer	复制回答
@@ -139,3 +141,12 @@
 @id	comment.freetext	添加文本
 @id	comment.highlight	高亮
 @id	comment.underline	下划线
+	The model settings folder is unavailable.	无法访问模型设置文件夹。
+	The Mac Keychain could not read the saved API key.	Mac 钥匙串未能读取保存的 API 密钥。
+	The Mac Keychain could not save the API key.	Mac 钥匙串未能保存 API 密钥。
+	The Mac Keychain could not remove the saved API key.	Mac 钥匙串未能移除保存的 API 密钥。
+	Secure storage for model API keys is unavailable on this platform.	当前平台无法安全保存模型 API 密钥。
+	Enter to send, Shift+Enter for a new line	Enter 发送，Shift+Enter 换行
+	Click Done to remember this connection. On macOS, this also saves the API key in the Keychain. Clear the key and click Done to forget it.	点「完成」记住连接设置。在 Mac 上，密钥也会保存到钥匙串。清空密钥并点「完成」即可移除。
+	Could not load the saved model settings.	无法读取已保存的模型设置。
+	Could not save the model settings.	无法保存模型设置。
