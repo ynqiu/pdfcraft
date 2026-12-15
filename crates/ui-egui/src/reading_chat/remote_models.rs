@@ -26,6 +26,58 @@ enum State {
 }
 
 impl RemoteModels {
+    fn fetch(&mut self, ctx: &egui::Context, base: &str, key: &str) {
+        let (base, key) = (base.to_owned(), key.to_owned());
+        self.state = match background(ctx, move || compatible::list_models(&base, &key)) {
+            Ok(recv) => State::Loading(recv),
+            Err(error) => State::Failed(error),
+        };
+    }
+
+    /// A deliberate visit to the provider's tab fetches its catalog once per connection.
+    /// This view keeps the list open independently of the connection editor's disclosure.
+    pub(super) fn picker(&mut self, ui: &mut egui::Ui, base: &str, key: &str, fetch: bool, selected: &mut String) -> bool {
+        self.update();
+        if matches!(self.state, State::Idle) && fetch && compatible::destination_host(base).is_ok() {
+            self.fetch(ui.ctx(), base, key);
+        }
+        match &self.state {
+            State::Loading(_) => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(tl!("Fetching models…"));
+                });
+                return false;
+            }
+            State::Ready { ids, .. } if !ids.is_empty() => {
+                if model_choices(ui, ids, &mut self.filter, selected) {
+                    self.filter.clear();
+                    return true;
+                }
+            }
+            State::Ready { .. } => {
+                ui.weak(tl!("No models listed. Enter a model ID in Model settings."));
+            }
+            State::Failed(error) => {
+                ui.add(egui::Label::new(error.as_str()).wrap());
+            }
+            State::Idle => {}
+        }
+        let refresh = match &self.state {
+            State::Idle => tl!("Fetch available models"),
+            State::Failed(_) => tl!("Retry fetching models"),
+            _ => tl!("Refresh available models"),
+        };
+        if ui.add_enabled(compatible::destination_host(base).is_ok(), egui::Button::new(refresh)).clicked() {
+            self.fetch(ui.ctx(), base, key);
+        }
+        false
+    }
+
+    pub(super) fn listed(&self, model: &str) -> bool {
+        matches!(&self.state, State::Ready { ids, .. } if ids.iter().any(|id| id == model))
+    }
+
     fn update(&mut self) {
         if let State::Loading(recv) = &self.state
             && let Some(result) = poll(recv)
@@ -58,11 +110,7 @@ impl RemoteModels {
             State::Ready { .. } => tl!("Refresh available models"),
         };
         if Button::new(action).enabled(compatible::destination_host(base).is_ok()).show(ui).clicked() {
-            let (base, key) = (base.to_owned(), key.to_owned());
-            self.state = match background(ui.ctx(), move || compatible::list_models(&base, &key)) {
-                Ok(recv) => State::Loading(recv),
-                Err(error) => State::Failed(error),
-            };
+            self.fetch(ui.ctx(), base, key);
             return false;
         }
         match &mut self.state {
@@ -101,8 +149,10 @@ fn model_choices(ui: &mut egui::Ui, ids: &[String], filter: &mut String, selecte
     let height = ui.spacing().interact_size.y;
     egui::ScrollArea::vertical().id_salt("reading-available-models").max_height(height * 4.5).show_rows(ui, height, matches.len(), |ui, range| {
         for id in &matches[range] {
-            let item = egui::Button::selectable(selected == *id, id.as_str()).truncate();
-            if ui.add_sized([ui.available_width(), height], item).on_hover_text(id.as_str()).clicked() {
+            let active = selected == *id;
+            let label = if active { format!("✓  {id}") } else { (*id).clone() };
+            let item = egui::Button::selectable(active, label).truncate();
+            if ui.add_sized([ui.available_width(), height], item).accessible_name(id.as_str()).on_hover_text(id.as_str()).clicked() {
                 selected.clone_from(id);
                 picked = true;
             }

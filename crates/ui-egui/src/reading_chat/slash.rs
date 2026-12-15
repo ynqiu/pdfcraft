@@ -6,16 +6,18 @@ pub(super) enum Command {
     Summarize,
     Explain,
     Review,
+    Search,
 }
 
 impl Command {
-    const ALL: [Self; 3] = [Self::Summarize, Self::Explain, Self::Review];
+    const ALL: [Self; 4] = [Self::Summarize, Self::Explain, Self::Review, Self::Search];
 
     fn names(self) -> &'static [&'static str] {
         match self {
             Self::Summarize => &["/summarize"],
             Self::Explain => &["/explain"],
             Self::Review => &["/review", "/审稿"],
+            Self::Search => &["/search", "/搜论文"],
         }
     }
 
@@ -27,6 +29,7 @@ impl Command {
             (Self::Explain, false) => tl!("Explain terms"),
             (Self::Review, true) => tl!("Pre-submission review of selection in English"),
             (Self::Review, false) => tl!("Pre-submission review of this page in English"),
+            (Self::Search, _) => tl!("Search papers on Crossref"),
         }
     }
 }
@@ -40,6 +43,11 @@ fn parse(draft: &str) -> Option<(Command, &str)> {
 
 pub(super) fn is_command(draft: &str) -> bool {
     parse(draft).is_some()
+}
+
+/// Only an explicit search sends its arguments to the literature index.
+pub(super) fn search_query(draft: &str) -> Option<&str> {
+    parse(draft).and_then(|(cmd, query)| (cmd == Command::Search).then_some(query))
 }
 
 /// Offer completions only while the command name itself is being typed.
@@ -80,6 +88,7 @@ pub(super) fn history_prompt(draft: &str, selection: bool) -> Cow<'_, str> {
         (Command::Review, false, _) => {
             "Give the authors pre-submission feedback in English using only the supplied evidence from the current page. Identify the design worth keeping. For the main gap, quote a defensible revision and name the evidence still needed."
         }
+        (Command::Search, _, _) => return Cow::Borrowed(draft),
     };
     if rest.is_empty() {
         Cow::Borrowed(instruction)
@@ -121,5 +130,13 @@ mod tests {
         assert!(previous.contains("selected passage") && previous.ends_with("实验对照"));
         assert!(!request.contains("\nname: paper-review"));
         assert!(prompt("/review", false).contains("current page"));
+    }
+
+    #[test]
+    fn search_uses_only_the_arguments_after_the_command() {
+        assert_eq!(search_query("/search　quantum circuit synthesis"), Some("quantum circuit synthesis"));
+        assert_eq!(search_query("/搜论文"), Some(""));
+        assert_eq!(search_query("explain /search"), None);
+        assert_eq!(search_query("/searching"), None);
     }
 }

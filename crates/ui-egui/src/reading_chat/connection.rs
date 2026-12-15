@@ -11,6 +11,9 @@ pub(super) enum Service {
     #[default]
     Local,
     Compatible,
+    Codex,
+    ClaudeCode,
+    OpenCode,
 }
 
 #[derive(Clone)]
@@ -77,13 +80,13 @@ impl Connection {
         !self.model.trim().is_empty()
     }
 
-    pub(super) fn chat(&self, messages: &[ollama::Message], png: Option<&[u8]>) -> Result<String, String> {
-        compatible::chat(self.url.trim(), self.key.trim(), self.model.trim(), messages, png)
+    pub(super) fn chat(&self, messages: &[ollama::Message], images: &[&[u8]]) -> Result<String, String> {
+        compatible::chat(self.url.trim(), self.key.trim(), self.model.trim(), messages, images)
     }
 }
 
 /// A framework text stop owns paste from the keyboard and Edit menu while it has focus.
-fn setting(ui: &mut egui::Ui, label: &str, hint: &str, value: &mut String, limit: usize, password_epoch: Option<u64>) -> bool {
+pub(super) fn setting(ui: &mut egui::Ui, label: &str, hint: &str, value: &mut String, limit: usize, password_epoch: Option<u64>) -> bool {
     ui.label(label);
     let mut field = TextField::new(label.to_owned(), Bind::given(value.clone()))
         .id_salt(("reading-connection", label, password_epoch))

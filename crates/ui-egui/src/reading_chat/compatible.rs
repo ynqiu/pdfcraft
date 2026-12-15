@@ -4,7 +4,6 @@ use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, Instant};
 
-use base64::Engine as _;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use ureq::http::header::{AUTHORIZATION, HeaderValue};
@@ -12,7 +11,7 @@ use ureq::tls::{RootCerts, TlsConfig};
 use url::{Host, Position, Url};
 use zeroize::Zeroizing;
 
-use super::ollama::Message;
+use super::{ollama::Message, request_images};
 
 const REQUEST_LIMIT: usize = 16 * 1024 * 1024;
 const RESPONSE_LIMIT: u64 = 2 * 1024 * 1024;
@@ -76,24 +75,28 @@ fn too_large() -> String {
     tl!("The request is too large. Use a smaller selection or omit the page image.").to_string()
 }
 
-fn request_body(model: &str, messages: &[Message], png: Option<&[u8]>) -> Result<Vec<u8>, String> {
+fn request_body(model: &str, messages: &[Message], images: &[&[u8]]) -> Result<Vec<u8>, String> {
     if model.trim().is_empty() || messages.last().is_none_or(|m| m.role != "user") {
         return Err(tl!("Enter a model name and a question.").to_string());
     }
     // Bound inputs before cloning text and base64-encoding pixels. The final encoded limit includes JSON escaping.
     let raw_len = messages.iter().fold(model.len(), |n, m| n.saturating_add(m.content.len()));
-    if messages.len() > 128 || raw_len.saturating_add(png.map_or(0, <[u8]>::len)) > REQUEST_LIMIT {
+    if messages.len() > 128 || raw_len > REQUEST_LIMIT {
         return Err(too_large());
     }
+    let encoded = request_images::base64(images, REQUEST_LIMIT - raw_len)?;
     let mut wire: Vec<Value> = messages.iter().map(|m| json!({"role": m.role, "content": m.content})).collect();
-    if let (Some(png), Some(last)) = (png, wire.last_mut()) {
-        let image = base64::engine::general_purpose::STANDARD.encode(png);
+    if !encoded.is_empty()
+        && let Some(last) = wire.last_mut()
+    {
         let text = last["content"].take();
-        last["content"] = json!([{"type":"text", "text":text}, {"type":"image_url", "image_url":{"url":format!("data:image/png;base64,{image}")}}]);
+        let mut parts = vec![json!({"type":"text", "text":text})];
+        parts.extend(encoded.into_iter().map(|data| json!({"type":"image_url", "image_url":{"url":format!("data:image/png;base64,{data}")}})));
+        last["content"] = Value::Array(parts);
     }
     let bytes = serde_json::to_vec(&json!({"model":model.trim(), "messages":wire, "stream":false})).map_err(|_| too_large())?;
     if bytes.len() > REQUEST_LIMIT {
-        return Err(too_large());
+        return Err(if images.is_empty() { too_large() } else { request_images::too_large() });
     }
     Ok(bytes)
 }
@@ -165,9 +168,9 @@ fn connection_error(err: ureq::Error) -> String {
     }
 }
 
-pub(super) fn chat(base_url: &str, api_key: &str, model: &str, messages: &[Message], page_png: Option<&[u8]>) -> Result<String, String> {
+pub(super) fn chat(base_url: &str, api_key: &str, model: &str, messages: &[Message], images: &[&[u8]]) -> Result<String, String> {
     let url = endpoint(base_url)?;
-    let body = request_body(model, messages, page_png)?;
+    let body = request_body(model, messages, images)?;
     let request = agent(&url).post(url.as_str()).content_type("application/json");
     let mut response = authorize(request, api_key)?.send(body.as_slice()).map_err(connection_error)?;
     let status = response.status();
@@ -376,7 +379,7 @@ mod tests {
         let (base, task) = provider(200, "", json!({"choices":[{"message":{"role":"assistant","content":"A diagram."}}]}));
         let messages =
             [Message::system("Read the page"), Message::user("First page"), Message::assistant("First answer"), Message::user("What is here?")];
-        let answer = chat(&base, "test-token", "mock-vision", &messages, Some(b"PNG")).unwrap();
+        let answer = chat(&base, "test-token", "mock-vision", &messages, &[b"PNG", b"NEW"]).unwrap();
         let (headers, request) = task.join().unwrap();
         assert_eq!(answer, "A diagram.");
         assert!(headers.starts_with("POST /gateway/v1/chat/completions "));
@@ -386,7 +389,7 @@ mod tests {
             request["messages"],
             json!([
                 {"role":"system","content":"Read the page"}, {"role":"user","content":"First page"}, {"role":"assistant","content":"First answer"},
-                {"role":"user","content":[{"type":"text","text":"What is here?"},{"type":"image_url","image_url":{"url":"data:image/png;base64,UE5H"}}]}
+                {"role":"user","content":[{"type":"text","text":"What is here?"},{"type":"image_url","image_url":{"url":"data:image/png;base64,UE5H"}},{"type":"image_url","image_url":{"url":"data:image/png;base64,TkVX"}}]}
             ])
         );
     }
@@ -394,7 +397,7 @@ mod tests {
     #[test]
     fn local_keyless_chat_omits_authorization_and_accepts_a_text_reply() {
         let (base, task) = provider(200, "", json!({"choices":[{"message":{"content":"本页讲了树木。"}}]}));
-        assert_eq!(chat(&base, "", "local", &[Message::user("概括本页")], None).unwrap(), "本页讲了树木。");
+        assert_eq!(chat(&base, "", "local", &[Message::user("概括本页")], &[]).unwrap(), "本页讲了树木。");
         let (headers, request) = task.join().unwrap();
         assert!(!headers.to_ascii_lowercase().contains("authorization:"));
         assert_eq!(request["messages"][0]["content"], "概括本页");
@@ -404,7 +407,7 @@ mod tests {
     fn redirects_and_server_diagnostics_never_reveal_request_data() {
         for (status, header) in [(401, ""), (307, "Location: http://127.0.0.1:1/other\r\n")] {
             let (base, task) = provider(status, header, json!({"error":{"message":"Authorization: Bearer test-token; PRIVATE PAGE"}}));
-            let error = chat(&base, "test-token", "mock", &[Message::user("PRIVATE PAGE")], None).unwrap_err();
+            let error = chat(&base, "test-token", "mock", &[Message::user("PRIVATE PAGE")], &[]).unwrap_err();
             task.join().unwrap();
             assert!(error.contains(&status.to_string()));
             for secret in ["Authorization", "test-token", "PRIVATE PAGE"] {

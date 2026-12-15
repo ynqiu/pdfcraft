@@ -42,6 +42,9 @@ impl ReadingChat {
                 self.service = saved.service;
                 self.remote.url.clone_from(&saved.base_url);
                 self.remote.model.clone_from(&saved.remote_model);
+                self.harnesses.codex.model.clone_from(&saved.codex_model);
+                self.harnesses.claude.model.clone_from(&saved.claude_model);
+                self.harnesses.opencode.model.clone_from(&saved.opencode_model);
                 self.models.selected.clone_from(&saved.local_model);
                 self.models.user_selected = !saved.local_model.is_empty();
                 self.memory.previous = saved;
@@ -51,6 +54,10 @@ impl ReadingChat {
     }
 
     pub(super) fn restore_model_key(&mut self, ctx: &egui::Context) {
+        self.update_model_key(ctx, self.service == Service::Compatible);
+    }
+
+    pub(super) fn update_model_key(&mut self, ctx: &egui::Context, request: bool) {
         if let Some(result) = self.memory.pending.as_ref().and_then(poll) {
             self.memory.pending = None;
             match result {
@@ -59,7 +66,7 @@ impl ReadingChat {
                 Err(error) => self.memory.error = Some(error),
             }
         }
-        if self.service != Service::Compatible || self.remote.key_edited || self.memory.checked {
+        if !request || self.remote.key_edited || self.memory.checked {
             return;
         }
         let Some(profile) = self.memory.profile.clone() else { return };
@@ -93,6 +100,12 @@ impl ReadingChat {
         let Some(profile) = self.memory.profile.as_ref() else { return Ok(()) };
         let mut next = self.memory.previous.clone();
         next.service = self.service;
+        match self.service {
+            Service::Codex => next.codex_model = self.harnesses.codex.model.trim().to_owned(),
+            Service::ClaudeCode => next.claude_model = self.harnesses.claude.model.trim().to_owned(),
+            Service::OpenCode => next.opencode_model = self.harnesses.opencode.model.trim().to_owned(),
+            Service::Local | Service::Compatible => {}
+        }
         if self.models.user_selected && !self.models.selected.is_empty() {
             next.local_model.clone_from(&self.models.selected);
         }

@@ -358,6 +358,41 @@ fn reading_assistant_paste_from_a_menu_and_a_keyboard_stays_in_the_focused_input
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn a_pasted_screenshot_appears_only_in_the_focused_question_and_leaves_the_document_untouched() {
+    use std::sync::Arc;
+    let mut h = harness("reading_chat");
+    let doc = h.state().views[0].id;
+    let generation = h.state().session.get(doc).unwrap().edit_generation();
+    let pixels = Arc::new(egui::ColorImage::filled([48, 24], egui::Color32::LIGHT_BLUE));
+    let remove = "Remove screenshot";
+    open_provider_settings(&mut h, pdfcraft_ui_egui::i18n::Lang::EN);
+    h.get_by_role_and_label(Role::TextInput, "Model ID").click();
+    h.run_steps(2);
+    h.event(egui::Event::PasteImage(Arc::clone(&pixels)));
+    h.run_steps(3);
+    assert!(h.query_by_role_and_label(Role::Button, remove).is_none());
+
+    h.get_by_role_and_label(Role::MultilineTextInput, "Question").click();
+    h.run_steps(2);
+    h.event(egui::Event::Paste("Describe these pixels".into()));
+    h.run_steps(2);
+    support::fire_menu(&mut h, "edit.paste");
+    assert!(support::asked_for_the_clipboard(&h));
+    h.event(egui::Event::PasteImage(pixels));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while h.query_by_role_and_label(Role::Button, remove).is_none() && std::time::Instant::now() < deadline {
+        h.run_steps(1);
+        std::thread::yield_now();
+    }
+    h.get_by_role_and_label(Role::Button, remove).click();
+    h.run_steps(2);
+    assert!(h.query_by_role_and_label(Role::Button, remove).is_none());
+    assert_eq!(h.get_by_role_and_label(Role::MultilineTextInput, "Question").value().as_deref(), Some("Describe these pixels"));
+    assert_eq!(h.state().session.get(doc).unwrap().edit_generation(), generation);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn reading_assistant_ime_caret_follows_the_marked_text_on_screen() {
     use egui::{Event, ImeEvent, Pos2, Shape};
 

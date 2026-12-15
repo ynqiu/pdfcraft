@@ -19,18 +19,19 @@ pub(super) struct Composer<'a> {
 }
 
 impl Composer<'_> {
-    pub(super) fn show(&self, ui: &mut Ui, chat: &mut Conversation, focus: &mut bool) -> bool {
-        ui.vertical(|ui| Frame::new().inner_margin(Margin::symmetric(10, 7)).show(ui, |ui| self.body(ui, chat, focus)).inner).inner
+    pub(super) fn show(&self, ui: &mut Ui, chat: &mut Conversation, focus: &mut bool, model: &str) -> (bool, egui::Response) {
+        ui.vertical(|ui| Frame::new().inner_margin(Margin::symmetric(10, 7)).show(ui, |ui| self.body(ui, chat, focus, model)).inner).inner
     }
 
-    fn body(&self, ui: &mut Ui, chat: &mut Conversation, focus: &mut bool) -> bool {
+    fn body(&self, ui: &mut Ui, chat: &mut Conversation, focus: &mut bool, model: &str) -> (bool, egui::Response) {
         ui.set_width(ui.available_width());
         let env = Env::of(ui);
         let colors = &env.tokens.color;
         let muted = rgba_color(colors.text.muted);
-        let scope = self.source.label();
+        let searching = slash::search_query(&chat.draft).is_some();
+        let scope = if searching { tl!("Search papers on Crossref").to_owned() } else { self.source.label() };
         ui.add(Label::new(RichText::new(&scope).size(12.0).color(muted)).truncate()).on_hover_text(scope);
-        if let Some(note) = self.note {
+        if !searching && let Some(note) = self.note {
             ui.add(Label::new(RichText::new(note).size(12.0)).wrap());
         }
         // Keep the command list next to the field and out of the empty transcript.
@@ -46,8 +47,14 @@ impl Composer<'_> {
             chat.draft = format!("{name} ");
             *focus = true;
         }
-        if !self.configured && slash::is_command(&chat.draft) {
+        let search = slash::search_query(&chat.draft);
+        if search == Some("") {
+            ui.add(Label::new(tl!("Add keywords after /search, e.g. /search quantum circuit synthesis")).wrap());
+        } else if !self.configured && search.is_none() && slash::is_command(&chat.draft) {
             ui.add(Label::new(tl!("Choose a model in Model settings to run this command.")).wrap());
+        }
+        if search.is_some() && !chat.images.is_empty() {
+            ui.weak(tl!("Remove the screenshots to search Crossref by keyword."));
         }
         ui.add_space(2.0);
         let edge = rgba_color(colors.line.control_edge);
@@ -59,19 +66,51 @@ impl Composer<'_> {
             .begin(ui);
         let editor = &mut card.content_ui;
         editor.set_width(editor.available_width());
+        if !chat.images.is_empty() {
+            let mut remove = None;
+            editor.horizontal_wrapped(|ui| {
+                for (index, img) in chat.images.iter().enumerate() {
+                    ui.push_id(index, |ui| {
+                        ui.group(|ui| {
+                            ui.horizontal(|ui| {
+                                ui.add(egui::Image::new(&img.preview).max_size(vec2(72.0, 42.0)).alt_text(tl!("Pasted screenshot")))
+                                    .on_hover_text(format!("{} × {}", img.size[0], img.size[1]));
+                                if ui.small_button("×").accessible_name(tl!("Remove screenshot")).on_hover_text(tl!("Remove screenshot")).clicked() {
+                                    remove = Some(index);
+                                }
+                            })
+                        });
+                    });
+                }
+            });
+            if let Some(index) = remove {
+                chat.images.remove(index);
+            }
+        }
+        if chat.preparing_image() {
+            editor.weak(tl!("Preparing screenshot…"));
+        }
         let edit = question_field(editor, &mut chat.draft, self.doc, self.service, self.epoch, focus, completed.is_some());
         let submit = editor
             .horizontal(|ui| {
-                self.attachment(ui, chat);
+                let search = slash::search_query(&chat.draft);
+                let can_answer = match search {
+                    Some(query) => !query.is_empty() && chat.images.is_empty(),
+                    None => self.configured && (self.has_layer || self.forced_image || chat.include_image || !chat.images.is_empty()),
+                };
+                if search.is_none() {
+                    self.attachment(ui, chat);
+                }
                 let ready = slash::completions(&chat.draft).next().is_none()
                     && !self.restoring
-                    && self.configured
-                    && (self.has_layer || self.forced_image || chat.include_image)
+                    && can_answer
                     && chat.pending.is_none()
-                    && !chat.draft.trim().is_empty();
+                    && !chat.preparing_image()
+                    && (!chat.draft.trim().is_empty() || !chat.images.is_empty());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let clicked = send_button(ui, ready);
-                    !ui.is_sizing_pass() && ready && (clicked || edit.submit)
+                    let models = super::model_picker::trigger(ui, model, !chat.preparing_image());
+                    (!ui.is_sizing_pass() && ready && (clicked || edit.submit), models)
                 })
                 .inner
             })
@@ -80,7 +119,8 @@ impl Composer<'_> {
             card.frame.stroke.color = rgba_color(colors.line.focus);
         }
         card.end(ui);
-        if self.service == Service::Compatible
+        if slash::search_query(&chat.draft).is_none()
+            && self.service != Service::Local
             && let Some(host) = self.host
         {
             let caption = crate::i18n::fmt(tl!("Send to {host}"), &[("host", host)]);

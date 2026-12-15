@@ -2105,6 +2105,17 @@ kind = "model"
 usage = "Scan & OCR: reads the words it finds (cargo xtask models)"
 sha256 = "86c145c2edb96c8caed5b1ebb8f44d706408922211451c309c625157dd6061c5"
 
+[[asset]]
+path = "crates/ui-egui/locales/reading.zh-hans.tsv"
+title = "Simplified Chinese interface text for the PDF reader and reading assistant"
+author = "PdfCraft contributors"
+source = "Contributor-authored translations of this branch's English interface labels"
+licence = "MIT OR Apache-2.0"
+licence_file = "LICENSE-MIT"
+kind = "translation"
+usage = "Simplified Chinese labels and status messages in the PDF reader and AI reading assistant"
+sha256 = "d203a02a0c19ac04a2a3800cb0ddec69e55425776f32d21608de1f215933e4d0"
+
 [[build_input]]
 name = "craft-i18n"
 option = "CRAFT_I18N_DIR"

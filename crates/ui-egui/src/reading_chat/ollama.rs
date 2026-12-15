@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use base64::Engine as _;
+use super::request_images;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 const PORT: u16 = 11434;
@@ -48,8 +48,8 @@ struct Model {
 struct WireMessage<'a> {
     #[serde(flatten)]
     message: &'a Message,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    images: Option<[String; 1]>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    images: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -134,23 +134,24 @@ pub(super) fn list_models() -> Result<Vec<String>, String> {
     local_models(PORT)
 }
 
-pub(super) fn chat(model: &str, messages: &[Message], page_png: Option<&[u8]>) -> Result<String, String> {
-    chat_at(PORT, model, messages, page_png)
+pub(super) fn chat(model: &str, messages: &[Message], images: &[&[u8]]) -> Result<String, String> {
+    chat_at(PORT, model, messages, images)
 }
 
-fn chat_at(port: u16, model: &str, messages: &[Message], page_png: Option<&[u8]>) -> Result<String, String> {
+fn chat_at(port: u16, model: &str, messages: &[Message], images: &[&[u8]]) -> Result<String, String> {
     if messages.last().is_none_or(|m| m.role != "user") {
         return Err(tl!("Enter a question to send to Ollama.").to_string());
     }
+    let encoded = request_images::base64(images, 16 * 1024 * 1024)?;
     let models = local_models(port)?;
     let name = model.trim();
     let latest = format!("{name}:latest");
     let installed =
         models.iter().find(|m| **m == name || **m == latest).ok_or_else(|| tl!("Select a locally installed Ollama model.").to_string())?;
 
-    let mut wire: Vec<_> = messages.iter().map(|message| WireMessage { message, images: None }).collect();
-    if let (Some(image), Some(last)) = (page_png, wire.last_mut()) {
-        last.images = Some([base64::engine::general_purpose::STANDARD.encode(image)]);
+    let mut wire: Vec<_> = messages.iter().map(|message| WireMessage { message, images: Vec::new() }).collect();
+    if let Some(last) = wire.last_mut() {
+        last.images = encoded;
     }
     // Ollama's :local source qualifier also prevents a replaced model tag from forwarding the page to the cloud.
     // Qwen3.5 otherwise spends most of a short page question generating a thinking trace.
@@ -243,7 +244,7 @@ mod tests {
             serde_json::from_slice::<Value>(&bytes).unwrap()
         });
         let history = [Message::system("Context"), Message::user("First page?"), Message::assistant("One."), Message::user("Current page?")];
-        let result = chat_at(port, "reader", &history, Some(b"PNG"));
+        let result = chat_at(port, "reader", &history, &[b"PNG", b"NEW"]);
         assert_eq!(result.unwrap(), "Page two.");
         let request = server.join().unwrap();
         assert_eq!(request["model"], "reader:latest:local");
@@ -256,7 +257,7 @@ mod tests {
                 {"role": "system", "content": "Context"},
                 {"role": "user", "content": "First page?"},
                 {"role": "assistant", "content": "One."},
-                {"role": "user", "content": "Current page?", "images": ["UE5H"]}
+                {"role": "user", "content": "Current page?", "images": ["UE5H","TkVX"]}
             ])
         );
     }
@@ -275,7 +276,7 @@ mod tests {
             serve_one(&listener, "200 OK", "", models);
         });
         assert_eq!(local_models(port).unwrap(), vec!["local:latest"]);
-        let err = chat_at(port, "disguised", &[Message::user("Private page")], None).unwrap_err();
+        let err = chat_at(port, "disguised", &[Message::user("Private page")], &[]).unwrap_err();
         assert!(err.contains("locally installed"));
         server.join().unwrap();
     }
@@ -292,7 +293,7 @@ mod tests {
             assert_eq!(wire["think"], false);
             assert_eq!(wire["options"]["num_predict"], 1024);
         });
-        let error = chat_at(port, "qwen3.5:2b", &[Message::user("Explain this page")], None).unwrap_err();
+        let error = chat_at(port, "qwen3.5:2b", &[Message::user("Explain this page")], &[]).unwrap_err();
         assert!(error.contains("output limit"));
         server.join().unwrap();
     }
@@ -307,7 +308,7 @@ mod tests {
             let request: Value = serde_json::from_slice(&bytes).unwrap();
             assert!(request["messages"][0].get("images").is_none());
         });
-        let err = chat_at(port, "reader:tiny", &[Message::user("Question?")], None).unwrap_err();
+        let err = chat_at(port, "reader:tiny", &[Message::user("Question?")], &[]).unwrap_err();
         assert!(err.contains("500") && err.contains("model load failed"));
         server.join().unwrap();
     }

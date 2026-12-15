@@ -69,6 +69,7 @@ impl ArchivedTurn {
             created_ms: self.created_ms,
             context_allowed: self.local && service == Service::Local,
             question: self.question.clone(),
+            previews: Vec::new(),
             result: Some(Ok(self.answer.clone())),
             source: Source {
                 page: self.page,

@@ -57,6 +57,7 @@ unicode-bidi = "0.3"
 skrifa = "0.44"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tempfile = "3.27"
 craft-markdown.workspace = true
 craft-flow.workspace = true
 # Parse app-created reading notes without interpreting their markup as executable content.
@@ -69,6 +70,7 @@ url = "2.5"
 # platform's BrowserFiles (`editing/save.rs`).
 # Agents in the open window (`agents.rs`): the ArtCraft Launcher's switch, the link host and the Agents page.
 craft = { workspace = true, features = ["update", "platform-clipboard-system", "dialogs", "automation-agents", "control-agents"] }
+craft-jsonc = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "9888a585552d872ec94734daf064f96a0a25c41e" }
 # Control-channel tokens.
 getrandom = "0.4"
 # Create ▸ Clipboard (images; already in the tree through egui-winit).
@@ -84,8 +86,10 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSGeometry", "NSBundle", "NSURL", "NSString", "NSError"] }
 block2 = "0.6"
 plist = "1.10"
-# Query and read Finder association attributes without following symbolic links.
-rustix = { version = "1.1.6", features = ["fs"] }
+
+[target.'cfg(unix)'.dependencies]
+# Finder attributes and terminating a timed-out reading assistant process group.
+rustix = { version = "1.1.6", features = ["fs", "process"] }
 
 [target.'cfg(windows)'.dependencies]
 # Auto interface language: the Windows display language, without starting a process.
@@ -131,4 +135,3 @@ xattr = "1.6"
 # `Updater::ready_for_tests` (through the facade): an updater whose update has installed, for the
 # Restart to Update screen tests.
 craft-update = { workspace = true, features = ["screen-testing"] }
-tempfile = "3.27"

@@ -18,11 +18,22 @@ pub(super) struct ModelSettings {
     pub(super) base_url: String,
     pub(super) remote_model: String,
     pub(super) local_model: String,
+    pub(super) codex_model: String,
+    pub(super) claude_model: String,
+    pub(super) opencode_model: String,
 }
 
 impl Default for ModelSettings {
     fn default() -> Self {
-        Self { service: Service::Local, base_url: DEFAULT_BASE_URL.into(), remote_model: String::new(), local_model: String::new() }
+        Self {
+            service: Service::Local,
+            base_url: DEFAULT_BASE_URL.into(),
+            remote_model: String::new(),
+            local_model: String::new(),
+            codex_model: String::new(),
+            claude_model: String::new(),
+            opencode_model: String::new(),
+        }
     }
 }
 
@@ -66,6 +77,9 @@ impl ModelSettings {
             base_url: base_url.to_owned(),
             remote_model: self.remote_model.trim().to_owned(),
             local_model: self.local_model.trim().to_owned(),
+            codex_model: self.codex_model.trim().to_owned(),
+            claude_model: self.claude_model.trim().to_owned(),
+            opencode_model: self.opencode_model.trim().to_owned(),
         })
     }
 
@@ -94,6 +108,15 @@ impl ModelSettings {
         }
         if next.local_model != previous.local_model {
             merged.local_model = next.local_model;
+        }
+        if next.codex_model != previous.codex_model {
+            merged.codex_model = next.codex_model;
+        }
+        if next.claude_model != previous.claude_model {
+            merged.claude_model = next.claude_model;
+        }
+        if next.opencode_model != previous.opencode_model {
+            merged.opencode_model = next.opencode_model;
         }
         if next.base_url != previous.base_url || next.remote_model != previous.remote_model {
             merged.base_url = next.base_url;
@@ -132,6 +155,22 @@ mod tests {
         assert_eq!(reopened.base_url, "https://provider.test/team/v1");
         assert_eq!(reopened.remote_model, remote.remote_model);
         assert_eq!(reopened.local_model, local.local_model);
+        let codex = ModelSettings { service: Service::Codex, codex_model: "codex-fixture".into(), ..initial.clone() };
+        codex.save_in(dir, &initial).unwrap();
+        let reopened = ModelSettings::read_in(dir).unwrap();
+        assert_eq!(reopened.service, Service::Codex);
+        assert_eq!(reopened.codex_model, codex.codex_model);
+        assert_eq!(reopened.remote_model, remote.remote_model);
+        assert_eq!(reopened.local_model, local.local_model);
+        let claude = ModelSettings { service: Service::ClaudeCode, claude_model: "sonnet".into(), ..initial.clone() };
+        claude.save_in(dir, &initial).unwrap();
+        let opencode = ModelSettings { service: Service::OpenCode, opencode_model: "fixture/vision".into(), ..initial.clone() };
+        opencode.save_in(dir, &initial).unwrap();
+        let reopened = ModelSettings::read_in(dir).unwrap();
+        assert_eq!(reopened.service, Service::OpenCode);
+        assert_eq!(reopened.opencode_model, opencode.opencode_model);
+        assert_eq!(reopened.claude_model, claude.claude_model);
+        assert_eq!(reopened.codex_model, codex.codex_model);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

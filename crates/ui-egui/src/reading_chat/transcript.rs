@@ -47,15 +47,24 @@ fn exchange(ui: &mut Ui, turn: &Turn, generation: u64) -> Option<Source> {
     ui.with_layout(Layout::top_down(trailing), |ui| {
         Frame::new().fill(ui.visuals().widgets.inactive.bg_fill).corner_radius(10).inner_margin(Margin::symmetric(9, 6)).show(ui, |ui| {
             ui.set_max_width((max_width - 18.0).max(1.0));
+            if !turn.previews.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    for texture in &turn.previews {
+                        ui.add(egui::Image::new(texture).max_size(egui::vec2(88.0, 48.0)).alt_text(tl!("Pasted screenshot")));
+                    }
+                });
+            }
             let question =
                 RichText::new(&turn.question).font(egui::FontId::proportional(14.0)).line_height(Some(20.0)).color(ui.visuals().text_color());
             ui.add(Label::new(question).wrap().halign(leading).selectable(true));
         });
     });
     ui.add_space(3.0);
+    let search = super::slash::search_query(&turn.question).is_some();
     match &turn.result {
         None => {
-            ui.label(RichText::new(tl!("Reading the page…")).color(ui.visuals().weak_text_color()));
+            let status = if search { tl!("Searching Crossref…") } else { tl!("Reading the page…") };
+            ui.label(RichText::new(status).color(ui.visuals().weak_text_color()));
         }
         Some(Ok(answer)) => {
             super::markdown::show(ui, answer);
@@ -67,7 +76,9 @@ fn exchange(ui: &mut Ui, turn: &Turn, generation: u64) -> Option<Source> {
     let mut jump = None;
     ui.horizontal_wrapped(|ui| {
         let reference = turn.source.label();
-        if turn.source.generation == generation {
+        if search {
+            ui.weak("Crossref");
+        } else if turn.source.generation == generation {
             if ui.link(RichText::new(reference).font(egui::FontId::proportional(12.0))).clicked() {
                 jump = Some(turn.source.clone());
             }
@@ -110,7 +121,15 @@ mod tests {
             image: false,
         };
         let page_link = source.label();
-        let turn = Turn { saved_id: None, created_ms: 0, context_allowed: true, question: "Why?".into(), source, result: Some(Ok(answer.into())) };
+        let turn = Turn {
+            saved_id: None,
+            created_ms: 0,
+            context_allowed: true,
+            question: "Why?".into(),
+            previews: vec![],
+            source,
+            result: Some(Ok(answer.into())),
+        };
         let generation = Rc::new(Cell::new(1));
         let revision = Rc::clone(&generation);
         let jumped = Rc::new(Cell::new(None));

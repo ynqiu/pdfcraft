@@ -35,13 +35,14 @@ pub enum Clip {
 pub(crate) const MAX_IMAGE_SIDE: usize = 16384;
 pub(crate) const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
 
-pub(crate) fn png_from_rgba(width: usize, height: usize, rgba: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn png_from_rgba<'a>(width: usize, height: usize, rgba: impl Into<std::borrow::Cow<'a, [u8]>>) -> Result<Vec<u8>, String> {
+    let rgba = rgba.into();
     let (w, h) = (u32::try_from(width).map_err(|e| e.to_string())?, u32::try_from(height).map_err(|e| e.to_string())?);
     let expected = width.checked_mul(height).and_then(|p| p.checked_mul(4));
     if w == 0 || h == 0 || width > MAX_IMAGE_SIDE || height > MAX_IMAGE_SIDE || expected != Some(rgba.len()) || rgba.len() > MAX_IMAGE_BYTES {
         return Err("the clipboard image is empty, malformed or exceeds size limits".into());
     }
-    let img = craft_image_codecs::Image::from_u8(w, h, craft_image_codecs::ChannelLayout::Rgba, rgba.to_vec()).map_err(|e| e.to_string())?;
+    let img = craft_image_codecs::Image::from_u8(w, h, craft_image_codecs::ChannelLayout::Rgba, rgba.into_owned()).map_err(|e| e.to_string())?;
     craft_image_codecs::encode(&img, craft_image_codecs::Format::Png, &craft_image_codecs::EncodeOptions::default()).map_err(|e| e.to_string())
 }
 

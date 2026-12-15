@@ -10,7 +10,11 @@ impl PdfCraftApp {
     /// a second pass of the same frame runs on what this call set and fires nothing twice.
     pub(super) fn prepare_raw_input(&mut self, ctx: &egui::Context, _raw: &mut egui::RawInput) {
         #[cfg(not(target_arch = "wasm32"))]
-        crate::reading_chat::note_return_order(ctx, &_raw.events);
+        {
+            crate::reading_chat::note_return_order(ctx, &_raw.events);
+            let active = self.active_ids().filter(|_| !self.covers_pages()).map(|(_, doc)| doc);
+            self.reading_chat.paste_input(ctx, _raw, active);
+        }
         // The toolkit gives the undecorated window its caption back whenever it changes the window's flags (maximize,
         // restore, ...): take it off again before the frame is laid out.
         #[cfg(target_os = "windows")]

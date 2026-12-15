@@ -80,6 +80,22 @@
 	Model settings	模型设置
 	Done	完成
 	Summarize page	概括本页
+	Search papers on Crossref	在 Crossref 检索论文
+	Searching Crossref…	正在检索 Crossref…
+	Add keywords after /search, e.g. /search quantum circuit synthesis	在 /search 后输入关键词，例如 /search quantum circuit synthesis
+	Could not reach Crossref. Check your connection and try again.	无法连接 Crossref。请检查网络后重试。
+	The paper search timed out. Try again.	论文检索超时，请重试。
+	The paper search response was too large. Try a narrower search.	论文检索返回的数据过大，请缩小检索范围。
+	Enter keywords after /search.	请在 /search 后输入关键词。
+	Use at most 512 characters for a paper search.	检索词最多可输入 512 个字符。
+	Crossref is receiving too many requests. Try again later.	Crossref 请求过于频繁，请稍后重试。
+	Crossref could not complete the paper search.	Crossref 未能完成本次检索。
+	Crossref returned an unreadable response.	无法解析 Crossref 返回的检索结果。
+	No matching papers were found in Crossref.	Crossref 没有找到匹配的论文。
+	Authors unavailable	作者未提供
+	Year unavailable	年份未提供
+	Crossref returned no records with a usable title and DOI.	Crossref 的返回记录缺少有效标题或 DOI。
+	Papers from Crossref	Crossref 论文检索结果
 	Summarize selection	概括所选文字
 	Pre-submission review of selection in English	投稿前预审 · 选中文字（英文）
 	Pre-submission review of this page in English	投稿前预审 · 本页（英文）
@@ -87,6 +103,15 @@
 	Explain the selected passage.	请解释所选文字。
 	Copy answer	复制回答
 	Attach image	附图
+	Pasted screenshot	粘贴的截图
+	Remove screenshot	移除截图
+	Preparing screenshot…	正在准备截图…
+	Wait for the other screenshots to finish preparing, then paste again.	请等其他截图准备好后再粘贴。
+	The screenshot could not be prepared. Paste it again.	未能读取截图，请重新粘贴。
+	The pasted screenshot has invalid dimensions.	粘贴的截图尺寸无效。
+	You can attach up to four screenshots per question.	每次提问最多附上四张截图。
+	Explain the attached screenshot(s).	请解释附上的截图。
+	Remove the screenshots to search Crossref by keyword.	请移除截图，再用关键词检索 Crossref。
 	Send (⌘Return)	发送（⌘Return）
 	Send (Ctrl+Enter)	发送（Ctrl+Enter）
 	Explain terms	解释术语
@@ -150,3 +175,41 @@
 	Click Done to remember this connection. On macOS, this also saves the API key in the Keychain. Clear the key and click Done to forget it.	点「完成」记住连接设置。在 Mac 上，密钥也会保存到钥匙串。清空密钥并点「完成」即可移除。
 	Could not load the saved model settings.	无法读取已保存的模型设置。
 	Could not save the model settings.	无法保存模型设置。
+	Codex CLI	Codex CLI
+	Codex CLI (default model)	Codex CLI（默认模型）
+	Codex model (optional)	Codex 模型（可选）
+	Use the built-in default model	使用内置默认模型
+	Uses your Codex sign-in to send this question and its PDF context to OpenAI. To sign in, run codex login in Terminal.	通过本机已登录的 Codex，将问题和相关 PDF 内容发送至 OpenAI。登录请在终端运行 codex login。
+	OpenAI via Codex CLI	OpenAI（通过本机 Codex CLI）
+	Codex could not complete the request. Check your sign-in with codex login status, model access, network and CLI version.	Codex 未能完成请求。请用 codex login status 检查登录状态，并确认模型权限、网络和 CLI 版本。
+	The attached images are too large. Remove an image or paste a smaller screenshot, then send again.	附图过大。请移除一张图片或粘贴较小的截图，然后重新发送。
+	A question can include four screenshots and one PDF page image.	每次提问最多可附四张截图和一张 PDF 页面图像。
+	An attached image is empty. Remove it and paste the screenshot again.	一张附图内容为空。请移除它，再重新粘贴截图。
+	Switch model	切换模型
+	Choose model	选择模型
+	Local assistants	本机助手
+	Switch to saved draft	切换到已保留的草稿
+	Default model	默认模型
+	Set model…	设置模型…
+	No supported local assistants found.	未检测到支持的本机助手。
+	Check again	重新检测
+	Install {cli}, then check again in Model settings.	请先安装 {cli}，然后在「模型设置」中重新检测。
+	Anthropic via Claude Code	Anthropic（通过本机 Claude Code）
+	Enter an OpenCode provider/model in Model settings.	请先在「模型设置」中填写 OpenCode 的提供方/模型。
+	Claude model (optional)	Claude 模型（可选）
+	Uses your Claude Code sign-in. To sign in, run claude auth login in Terminal.	使用本机 Claude Code 的登录。登录请在终端运行 claude auth login。
+	OpenCode model	OpenCode 模型
+	provider/model	提供方/模型
+	Enter a built-in provider and model. To connect a provider, run opencode auth login in Terminal.	请输入内置提供方和模型。连接提供方请在终端运行 opencode auth login。
+	Check installation	重新检测安装
+	Could not prepare the temporary CLI request.	无法准备本机命令行请求的临时文件。
+	The question is too large for the local CLI.	问题过长，无法发送至本机命令行服务。
+	The CLI answer exceeded the size limit.	命令行服务返回的回答超出了大小限制。
+	The CLI timed out. Try a shorter question or a smaller excerpt.	命令行服务响应超时。请缩短问题或选择较短的原文。
+	The CLI returned no complete answer.	命令行服务没有返回完整回答。
+	Could not start the selected CLI. Check its installation.	无法启动所选命令行服务，请检查安装。
+	Claude Code (default model)	Claude Code（默认模型）
+	Claude Code could not complete the request. Check claude auth status, the model and the network connection.	Claude Code 未能完成请求。请运行 claude auth status 检查登录，并确认模型和网络连接。
+	OpenCode could not complete the request. Check the provider/model, the saved provider sign-in and image support.	OpenCode 未能完成请求。请检查提供方、模型名称、提供方的登录状态及模型是否支持图像。
+	Enter a valid model ID in Model settings.	请在「模型设置」中输入有效的模型 ID。
+	No models listed. Enter a model ID in Model settings.	此服务未返回模型，可在「模型设置」中输入模型 ID。
