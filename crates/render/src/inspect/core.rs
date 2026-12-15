@@ -190,6 +190,9 @@ impl<'a> Inspector<'a> {
     pub(super) fn fill(&self, info: &mut DocInfo) {
         // lopdf drops /Encrypt from the trailer once it has decrypted the file.
         info.encrypted = self.doc.encrypted();
+        if self.page_ids.len() == info.pages.len() {
+            info.page_objects.clone_from(&self.page_ids);
+        }
         if let Some(d) = self.doc.trailer().get(b"Info").ok().and_then(|o| self.dict(o)) {
             info.title = self.text(d, b"Title");
             info.author = self.text(d, b"Author");

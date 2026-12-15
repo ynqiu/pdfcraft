@@ -49,6 +49,11 @@ impl PdfCraftApp {
     /// Enter a tool from the catalogue, Home, palette or control channel. Organize is a
     /// workspace, so opening its panel also opens the page grid (without toggling it off).
     pub(crate) fn select_tool(&mut self, ctx: &egui::Context, id: &'static str) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if id == "ai" {
+            self.run_command(ctx, "ai.ask");
+            return;
+        }
         // The tool's panel shows, not the expanded All tools view over it.
         self.all_tools_full = false;
         // Edit a PDF turns on Edit text & images at once, as the Edit tab does (`enter_mode`), so

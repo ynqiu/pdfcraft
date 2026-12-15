@@ -32,7 +32,12 @@ impl PdfCraftApp {
     pub(crate) fn set_right(&mut self, panel: Option<RightPanel>) {
         use crate::side_panels::{PanelId, set_panel_visible};
         match panel {
-            Some(panel) => set_panel_visible(self, PanelId::from(panel), true),
+            Some(panel) => {
+                if matches!(self.left, LeftPanel::Navigation(nav) if nav.side() == Some(panel)) {
+                    self.left = LeftPanel::AllTools;
+                }
+                set_panel_visible(self, PanelId::from(panel), true);
+            }
             None => {
                 if let Some(open) = self.right() {
                     set_panel_visible(self, PanelId::from(open), false);
@@ -1228,7 +1233,12 @@ impl PdfCraftApp {
             self.placed_signatures.remove(&id);
             self.attachment_zones.remove(&id);
             self.forget_recovery(id);
+            if let Some(doc) = self.session.get(id) {
+                self.page_bookmarks.close(doc);
+            }
             self.session.close(id);
+            #[cfg(not(target_arch = "wasm32"))]
+            self.reading_chat.forget(id);
         }
         self.active = match self.active {
             _ if self.views.is_empty() => None,

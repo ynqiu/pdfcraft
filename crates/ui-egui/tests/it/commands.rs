@@ -96,6 +96,7 @@ fn run_command(h: &mut Harness<'static, PdfCraftApp>, id: &str) {
 /// (Create ▸ Clipboard reads the system clipboard: tests use `create_from_clip`.)
 const PICKERS: &[&str] = &[
     "file.open",
+    "file.new_tab",
     "page.combine",
     "page.insert",
     "file.save_as",
@@ -351,6 +352,76 @@ const CHORDS: &[ChordRow] = &[
 ];
 
 #[test]
+fn mac_reader_jumps_to_the_typed_page_with_the_assistant_open() {
+    let mut h = harness();
+    craft::ui::testing::windows::set_os(&h.ctx, craft::host::target::Os::Mac);
+    h.set_option("layout", "single").unwrap();
+    assert!(h.execute("view.zoom.page_level"));
+    h.set_option("page", "3").unwrap();
+    assert!(h.execute("ai.ask"));
+    h.run_steps(4);
+    let command = Modifiers { mac_cmd: true, command: true, ..Modifiers::NONE };
+    h.key_press_modifiers(command | Modifiers::ALT, Key::G);
+    h.run_steps(2);
+    h.key_press_modifiers(command, Key::A);
+    h.run_steps(1);
+    h.event(egui::Event::Text("2".into()));
+    h.run_steps(2);
+    assert_eq!(h.state().views[0].page_input, "2");
+    // A native text widget may already have consumed Return from egui's processed input.
+    h.ctx.on_begin_pass(
+        "native field handles Return",
+        std::sync::Arc::new(|ui| {
+            ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+        }),
+    );
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert_eq!(h.state().views[0].current(), 1);
+}
+
+#[test]
+fn mac_reader_close_window_keeps_clean_and_dirty_tabs_when_cancelled() {
+    let mut h = harness();
+    craft::ui::testing::windows::set_os(&h.ctx, craft::host::target::Os::Mac);
+    assert!(h.execute("page.insert_blank"));
+    let dirty = h.state().views[0].id;
+    let ctx = h.ctx.clone();
+    h.state_mut().open_bytes(&ctx, "second.pdf", None, fixture(1)).unwrap();
+    h.run_steps(3);
+    let modifiers = Modifiers { mac_cmd: true, command: true, shift: true, ..Modifiers::NONE };
+    h.key_press_modifiers(modifiers, Key::W);
+    h.run_steps(4);
+    h.get_by_label("Cancel").click();
+    h.run_steps(2);
+    assert!(!close_requested(&h));
+    assert_eq!(h.state().views.len(), 2);
+    assert!(h.state().session.get(dirty).unwrap().dirty);
+}
+
+#[test]
+fn mac_reader_layout_keys_select_the_layout_and_restore_actual_size() {
+    use craft::pages::PageDisplay;
+
+    let mut h = harness();
+    craft::ui::testing::windows::set_os(&h.ctx, craft::host::target::Os::Mac);
+    h.run_steps(2);
+    let command = Modifiers { mac_cmd: true, command: true, ..Modifiers::NONE };
+    for (key, display, cover) in
+        [(Key::Num3, PageDisplay::TwoUp, true), (Key::Num2, PageDisplay::TwoUp, false), (Key::Num1, PageDisplay::Single, false)]
+    {
+        h.key_press_modifiers(command, key);
+        h.run_steps(2);
+        assert_eq!(h.state().views[0].view.display, display);
+        assert_eq!(h.state().views[0].view.cover, cover);
+    }
+    h.state_mut().views[0].view.zoom = 2.0;
+    h.key_press_modifiers(command, Key::Num0);
+    h.run_steps(2);
+    assert_eq!(h.state().views[0].view.zoom, 1.0);
+}
+
+#[test]
 fn platform_split_chords_fire_their_commands() {
     for (name, row) in CHORDS {
         let (mut h, c) = harness_controlled();
@@ -442,13 +513,20 @@ fn ctrl_tab_steps_and_wraps(h: &mut Harness<'static, PdfCraftApp>, _c: &ControlC
 }
 
 fn escape_leaves_full_screen(h: &mut Harness<'static, PdfCraftApp>, _c: &ControlClient) {
-    assert!(!h.state().full_screen());
-    h.key_press_modifiers(Modifiers::COMMAND, Key::L);
-    h.run_steps(2);
-    assert!(h.state().full_screen(), "⌘L / Ctrl+L enters full screen");
-    h.key_press(Key::Escape);
-    h.run_steps(2);
-    assert!(!h.state().full_screen(), "Escape leaves full screen");
+    use craft::host::target::Os;
+    for (os, modifiers) in
+        [(Os::Linux, Modifiers::CTRL | Modifiers::COMMAND), (Os::Mac, Modifiers { mac_cmd: true, command: true, shift: true, ..Modifiers::NONE })]
+    {
+        craft::ui::testing::windows::set_os(&h.ctx, os);
+        h.run_steps(2);
+        assert!(!h.state().full_screen());
+        h.key_press_modifiers(modifiers, Key::L);
+        h.run_steps(2);
+        assert!(h.state().full_screen(), "{os:?}: the presentation shortcut enters full screen");
+        h.key_press(Key::Escape);
+        h.run_steps(2);
+        assert!(!h.state().full_screen(), "{os:?}: Escape leaves full screen");
+    }
 }
 
 /// F11 fills the screen with the window and keeps its menu bar and panels, and toggles back

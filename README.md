@@ -14,6 +14,44 @@
 
 <h1 align="center">PdfCraft</h1>
 
+## Mac 阅读与 AI 对话
+
+这个分支基于 [storytold/pdfcraft](https://github.com/storytold/pdfcraft)，沿用它的 PDF 阅读、编辑和保存功能。打开 PDF 后，按 **⌥⌘I** 打开右侧阅读助手。直接提问使用当前页，先选中本页的一段文字再提问则使用选区。按 **⌘Return** 发送。回答下方的页码可以带你回到提问的位置。聊天记录保留在当前窗口的内存中。
+
+Mac 版使用系统自带的苹方（PingFang SC）显示界面和 AI 对话，支持常规、中等和半粗三种字重。PDF 页面按文档自身的字体和排版显示。
+
+| 常用操作 | Mac 快捷键 |
+| --- | --- |
+| 打开、查找、保存、另存 | ⌘O、⌘F、⌘S、⇧⌘S |
+| 新建空白 PDF、选取 PDF 在新标签页打开 | ⌘N、⌘T |
+| 关闭标签页、关闭窗口 | ⌘W、⇧⌘W |
+| 原始大小、单页、双页、封面单独显示 | ⌘0、⌘1、⌘2、⌘3 |
+| 跳到指定页、缩略图总览 | ⌥⌘G、⌘4 |
+| 当前页添加阅读书签、添加文档大纲条目 | ⌘D、⇧⌘D |
+| 左侧显示书签、大纲、批注、缩略图或收起 | ⌥⌘1 至 ⌥⌘5 |
+| 高亮、下划线、删除线 | ⌃⌘H、⌃⌘U、⌃⌘S |
+| 文本框、画笔、橡皮、便签 | ⌃⌘T、⌃⌘P、⌃⌘E、⌃⌘N |
+| 矩形、椭圆、线段、箭头 | ⌃⌘R、⌃⌘O、⌃⌘L、⌃⌘A |
+| 逆时针、顺时针旋转页面 | ⌘L、⌘R |
+
+阅读书签保存在本机设置中。大纲、批注和页面旋转可随 PDF 保存。键位参照 [PDF Expert 的 Mac 快捷键表](https://support.readdle.com/pdfexpert/en_US/tips-and-tricks/keyboard-shortcuts)。
+
+右栏支持两种模型连接。**本地 Ollama** 使用本机端口 11434 上已安装的模型。要讨论图表，请选支持图像的模型并勾选“附上页面图像”。仅有扫描图像的页会自动使用图像。**OpenAI 兼容服务**使用 Chat Completions 接口，在右栏填写服务商提供的 Base URL（通常以 `/v1` 结尾）、模型名和 API Key。密钥仅保存在当前应用进程的内存中。发送问题会将本次选定的内容和相应对话上下文发送给所选服务。
+
+从源码启动桌面版可运行 `cargo run --locked -p pdfcraft`。完整构建依赖和本地化资源见[开发说明](docs/development.md)。
+
+### 同步上游更新
+
+定制代码在 `codex/pdfcraft-ai` 分支，`origin` 指向个人 fork，`upstream` 指向 `storytold/pdfcraft`。在工作区干净时运行以下命令，将上游的改动合入定制分支。合并完成后可运行测试并推送。
+
+```sh
+git fetch upstream
+git switch codex/pdfcraft-ai
+git merge upstream/main
+cargo test --locked -p pdfcraft-ui-egui --test it mac_reader_
+git push
+```
+
 <p align="center">
   <b>The PDF workbench; an open-source, modern PDF reader and editor, built in pure Rust.</b><br>
   Read, organize, combine, split and secure PDFs in a fast, native app, written in Rust from the ground up.<br>

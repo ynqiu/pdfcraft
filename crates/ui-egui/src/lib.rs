@@ -42,6 +42,10 @@ mod commands;
 pub mod control;
 mod menus;
 mod properties_session;
+#[cfg(not(target_arch = "wasm32"))]
+mod reading_chat;
+#[cfg(not(target_arch = "wasm32"))]
+mod reading_chat_page;
 /// Header & footer / watermark / background dialog types (tests and automation).
 pub mod marks {
     pub use crate::marks_ui::MarksDraft;
@@ -135,6 +139,7 @@ use panels::all_tools_ui;
 use panels::comments_panel;
 use panels::format_text_ui;
 use panels::organize_panel;
+pub use panels::reading_navigation::ReadingNavigation;
 pub use panels::side_panels;
 pub use persist::last_session;
 pub use persist::last_view;
@@ -647,6 +652,9 @@ pub struct PdfCraftApp {
     /// The Compare Files dialog's Pages field: the new file's pages to compare, empty for all.
     pub compare_pages: String,
     pub compare: Option<compare_ui::CompareState>,
+    page_bookmarks: panels::reading_navigation::PageBookmarks,
+    #[cfg(not(target_arch = "wasm32"))]
+    reading_chat: reading_chat::ReadingChat,
     /// The JavaScript console.
     pub js_console: js_ui::JsConsole,
     #[cfg(not(target_arch = "wasm32"))]

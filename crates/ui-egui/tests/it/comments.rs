@@ -907,6 +907,24 @@ fn selection_note_posts_highlight_and_hovers_author_and_comment() {
 }
 
 #[test]
+fn mac_reader_shortcut_draws_with_the_chosen_annotation_tool() {
+    use egui::{Key, Modifiers};
+    use pdfcraft_ui_egui::{Mode, comments::CommentTool};
+
+    let mut h = visible_page_harness(|app| app.set_option(&egui::Context::default(), "mode", "read").unwrap());
+    craft::ui::testing::windows::set_os(&h.ctx, craft::host::target::Os::Mac);
+    h.run_steps(2);
+    assert_eq!(h.state().mode, Mode::Read);
+    let control_command = Modifiers { mac_cmd: true, command: true, ctrl: true, ..Modifiers::NONE };
+    h.key_press_modifiers(control_command, Key::R);
+    h.run_steps(3);
+    assert_eq!(h.state().quick_tool, QuickTool::Comment(CommentTool::Rectangle));
+    assert_eq!(h.state().mode, Mode::AllTools);
+    drag_pt(&mut h, (60.0, 80.0), (120.0, 120.0));
+    assert!(comments(&h).iter().any(|a| a.subtype == "Square"));
+}
+
+#[test]
 fn shapes_and_ink_are_drawn_by_dragging() {
     let mut h = visible_page_harness(|app| app.set_option(&egui::Context::default(), "quick", "square").unwrap());
     drag_pt(&mut h, (40.0, 100.0), (140.0, 40.0));

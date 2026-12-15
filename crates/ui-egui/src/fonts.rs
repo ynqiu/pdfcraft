@@ -49,9 +49,36 @@ fn own_face(platform: FontPolicyPlatform, name: &str, bytes: &'static [u8]) -> F
     FontData::from_static(bytes).tweak(primary_tweak(platform, name))
 }
 
-/// The interface font stack for `lang`: Inter and JetBrains Mono first, then the craft-fonts faces
-/// (none without `CRAFT_FONTS_DIR`) and installed system fonts on demand, unless
-/// `PDFCRAFT_SYSTEM_FONTS=0`. Install it with [`UiFonts::install`] when the language changes.
+#[cfg(target_os = "macos")]
+const PINGFANG_NAMES: [&str; 3] = ["PingFangSC-Regular", "PingFangSC-Medium", "PingFangSC-Semibold"];
+
+/// Load the system collection once. A collection's face order can change between macOS versions.
+#[cfg(target_os = "macos")]
+fn pingfang_faces() -> Option<&'static [FontData; 3]> {
+    use craft::ui::fonts::FontCandidates as _;
+    use skrifa::{MetadataProvider as _, raw::FileRef, string::StringId};
+
+    static FACES: LazyLock<Option<[FontData; 3]>> = LazyLock::new(|| {
+        let path = SystemCandidates.files("Hani", None).into_iter().find(|p| p.file_name().is_some_and(|n| n == "PingFang.ttc"))?;
+        let shared = FontData::from_owned(std::fs::read(path).ok()?);
+        let mut indices = [None; 3];
+        for (index, face) in FileRef::new(shared.bytes()).ok()?.fonts().enumerate() {
+            let Ok(face) = face else { continue };
+            let names = face.localized_strings(StringId::POSTSCRIPT_NAME);
+            let Some(name) = names.english_or_first() else { continue };
+            if let Some(slot) = PINGFANG_NAMES.iter().position(|n| name.chars().eq(n.chars())) {
+                indices[slot] = u32::try_from(index).ok();
+            }
+        }
+        let [Some(regular), Some(medium), Some(semibold)] = indices else { return None };
+        log::info!("Interface font: PingFang SC (Regular {regular}, Medium {medium}, Semibold {semibold})");
+        Some([regular, medium, semibold].map(|index| FontData::from_blob(shared.font.clone(), index)))
+    });
+    FACES.as_ref()
+}
+
+/// The interface stack uses the Mac's own PingFang SC for proportional UI and keeps the
+/// bundled Inter, code and script faces available. Reinstall it when the interface language changes.
 pub fn ui_fonts(lang: Lang) -> UiFonts<'static> {
     let platform = current_platform();
     let proportional = FontRef::proportional();
@@ -62,7 +89,17 @@ pub fn ui_fonts(lang: Lang) -> UiFonts<'static> {
     let system_fonts_off = std::env::var_os("PDFCRAFT_SYSTEM_FONTS").is_some_and(|v| v == "0");
     let mut emoji = Emoji::default();
     emoji.monochrome = noto_emoji();
-    let fonts = UiFonts::new(&SCRIPTS)
+    let fonts = UiFonts::new(&SCRIPTS);
+    #[cfg(target_os = "macos")]
+    let fonts = if !system_fonts_off && let Some(faces) = pingfang_faces() {
+        fonts
+            .app_face(PINGFANG_NAMES[0], faces[0].clone(), std::slice::from_ref(&proportional))
+            .app_face(PINGFANG_NAMES[1], faces[1].clone(), std::slice::from_ref(&medium))
+            .app_face(PINGFANG_NAMES[2], faces[2].clone(), std::slice::from_ref(&semibold))
+    } else {
+        fonts
+    };
+    let fonts = fonts
         .app_face("JetBrainsMono", own_face(platform, "JetBrainsMono", JETBRAINS_MONO), std::slice::from_ref(&monospace))
         .app_face("Inter", own_face(platform, "Inter", pdfcraft_fonts::INTER_REGULAR), &[proportional.clone(), monospace.clone()])
         .app_face("Inter-Medium", own_face(platform, "Inter-Medium", INTER_MEDIUM), std::slice::from_ref(&medium))
@@ -110,6 +147,26 @@ mod tests {
     use egui::{Color32, FontFamily, FontId};
 
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn reading_interface_prefers_system_pingfang_in_each_weight() {
+        use skrifa::MetadataProvider as _;
+
+        if std::env::var_os("PDFCRAFT_SYSTEM_FONTS").is_some_and(|v| v == "0") || pingfang_faces().is_none() {
+            return;
+        }
+        for language in [Lang::EN, Lang::from_code("zh-hans").unwrap_or(Lang::EN)] {
+            let defs = ui_fonts(language).stack().flat_definitions();
+            let families = [FontFamily::Proportional, FontFamily::Name(MEDIUM.into()), FontFamily::Name(SEMIBOLD.into())];
+            for (family, name) in families.into_iter().zip(PINGFANG_NAMES) {
+                assert_eq!(defs.families[&family].first().map(String::as_str), Some(name));
+                let data = &defs.font_data[name];
+                let face = skrifa::FontRef::from_index(data.bytes(), data.index).unwrap();
+                assert!("AI 阅读助手".chars().all(|c| face.charmap().map(c).is_some()));
+            }
+        }
+    }
 
     fn layout(defs: FontDefinitions, family: FontFamily, size: f32, ppp: f32, text: &str) -> Vec<(char, f32, f32)> {
         let mut fonts = Fonts::new(TextOptions::default(), defs);

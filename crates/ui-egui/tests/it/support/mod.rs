@@ -353,9 +353,23 @@ pub fn right(app: &PdfCraftApp) -> Option<RightPanel> {
     use RightPanel::*;
     let state = pdfcraft_ui_egui::side_panels::state(app);
     let name = state["side_panel"].as_str()?;
-    [Comments, Bookmarks, Pages, Fields, Layers, Attachments, Signatures, Accessibility, Tags, Search, Compare]
-        .into_iter()
-        .find(|panel| format!("{panel:?}") == name)
+    [
+        Comments,
+        Bookmarks,
+        Pages,
+        Fields,
+        Layers,
+        Attachments,
+        Signatures,
+        Accessibility,
+        Tags,
+        Search,
+        Compare,
+        #[cfg(not(target_arch = "wasm32"))]
+        ReadingChat,
+    ]
+    .into_iter()
+    .find(|panel| format!("{panel:?}") == name)
 }
 
 /// Whether the dialog host holds a dialog.

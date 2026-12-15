@@ -20,6 +20,7 @@ pub struct Layout {
     pub restore_last_view: Option<bool>,
     /// JSON text: the per-file view memory.
     pub last_views: Option<String>,
+    pub reading_bookmarks: Option<crate::panels::reading_navigation::SavedBookmarks>,
     pub system_title_bar: Option<bool>,
     pub reload_changed_files: Option<bool>,
     pub update_check_at_start: Option<bool>,
@@ -617,6 +618,7 @@ pub fn import_json(text: &str) -> (PdfCraftSettings, Vec<SectionError>) {
             reopen_last_session: r.bool("reopen_last_session"),
             restore_last_view: r.bool("restore_last_view"),
             last_views: r.text("last_views"),
+            reading_bookmarks: None,
             system_title_bar: r.bool("system_title_bar"),
             reload_changed_files: r.bool("reload_changed_files"),
             update_check_at_start: r.bool("update_check_at_start"),

@@ -1089,7 +1089,7 @@ impl Prefs<'_> {
             RowSpec::new("view.full_screen_fill", tl!("Full screen fills the screen with one page at a time"), RowKind::Bool(d.full_screen_fill))
                 .help(tl!("Turn off to keep the page display, such as continuous scrolling, in full screen.")),
             RowSpec::new("view.full_screen_escape", tl!("Esc leaves full screen"), RowKind::Bool(d.full_screen_escape_exits))
-                .help(tl!("Turn off so that only Ctrl+L (⌘L on macOS) leaves full screen, as for a kiosk display.")),
+                .help(tl!("Turn off to leave full screen only with the Full screen mode shortcut.")),
             choice_row("view.fit", tl!("Default zoom"), v.fit, &fit_table())
                 .help(tl!("Used when a PDF doesn't ask for a layout or zoom. Continuous scrolling never snaps between pages.")),
             RowSpec::new("view.zoom", tl!("Custom zoom (%)"), RowKind::int((v.zoom * 100.0).round() as i64, 8..=6400)),

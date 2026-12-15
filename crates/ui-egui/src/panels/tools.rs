@@ -65,7 +65,7 @@ pub(super) fn caption_row(ui: &mut egui::Ui, text: &str, heading: bool) {
     });
 }
 
-pub fn left_panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+pub fn left_panel(app: &mut PdfCraftApp, ui: &mut egui::Ui, cx: &mut craft::ui::contract::BodyCx<'_>) {
     // Organize closed another way (the grid's Close, or a page opened from it) closes the tool too,
     // as its panel's Close does, back to the workspace's own panel.
     if app.left == LeftPanel::Tool("organize") && app.active.and_then(|i| app.views.get(i)).is_some_and(|v| !v.organize) {
@@ -74,6 +74,10 @@ pub fn left_panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     match app.left {
         // Organize pages has its own panel whenever the grid shows (with a document open).
         _ if app.active.is_some() && crate::organize_panel::showing(app) => crate::organize_panel::panel(app, ui),
+        LeftPanel::Navigation(nav) => match nav.side() {
+            Some(side) => super::right::panel_body(app, ui, cx, side),
+            None => super::reading_navigation::bookmarks(app, ui),
+        },
         LeftPanel::AllTools => all_tools(app, ui),
         LeftPanel::Tool(id) => match catalog::group(id) {
             Some(g) => tool_detail(app, ui, g),

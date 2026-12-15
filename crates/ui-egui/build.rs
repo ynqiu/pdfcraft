@@ -66,7 +66,13 @@ fn craft_i18n() -> String {
     for (code, shared, app) in entries {
         // `{:?}` escapes the path (Windows backslashes) as a Rust string literal.
         let shared = shared.map_or_else(|| "\"\"".to_string(), |p| format!("include_str!({p:?})"));
-        let _ = writeln!(o, "    ({code:?}, {shared}, include_str!({app:?})),");
+        let catalog = if code == "zh-hans" {
+            let reading = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("locales/reading.zh-hans.tsv");
+            format!("concat!(include_str!({app:?}), \"\\n\", include_str!({reading:?}))")
+        } else {
+            format!("include_str!({app:?})")
+        };
+        let _ = writeln!(o, "    ({code:?}, {shared}, {catalog}),");
     }
     o.push_str("];\n");
     o

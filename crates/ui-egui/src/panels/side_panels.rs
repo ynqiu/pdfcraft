@@ -1,4 +1,4 @@
-//! The dock around the page: the Tools panel, the toolbar rail and the eleven side panels
+//! The dock around the page: the Tools panel, the toolbar rail and the side panels
 //! ([`crate::RightPanel`]) as panels of one [`Workspace`], shown by a [`DockArea`].
 //!
 //! The workspace is the one record of which panels are open and where they sit. Settings written
@@ -63,10 +63,15 @@ pub enum PanelId {
     Search,
     /// [`RightPanel::Compare`].
     Compare,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(rename = "reading_chat")]
+    ReadingChat,
 }
 
 /// The side panels, in the order the rail lists them.
-const SIDE: [PanelId; 11] = [
+const SIDE: &[PanelId] = &[
+    #[cfg(not(target_arch = "wasm32"))]
+    PanelId::ReadingChat,
     PanelId::Comments,
     PanelId::Bookmarks,
     PanelId::Pages,
@@ -98,12 +103,14 @@ impl PanelId {
             Self::Tags => "tags",
             Self::Search => "search",
             Self::Compare => "compare",
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::ReadingChat => "reading_chat",
         }
     }
 
     /// The panel `name` names.
     pub fn parse(name: &str) -> Option<Self> {
-        [Self::Tools, Self::Toolbar].into_iter().chain(SIDE).find(|panel| panel.name() == name)
+        [Self::Tools, Self::Toolbar].into_iter().chain(SIDE.iter().copied()).find(|panel| panel.name() == name)
     }
 
     /// The side panel this is, `None` for Tools and the toolbar.
@@ -120,6 +127,8 @@ impl PanelId {
             Self::Tags => RightPanel::Tags,
             Self::Search => RightPanel::Search,
             Self::Compare => RightPanel::Compare,
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::ReadingChat => RightPanel::ReadingChat,
             Self::Tools | Self::Toolbar | Self::Document => return None,
         })
     }
@@ -140,6 +149,8 @@ impl From<RightPanel> for PanelId {
             RightPanel::Tags => Self::Tags,
             RightPanel::Search => Self::Search,
             RightPanel::Compare => Self::Compare,
+            #[cfg(not(target_arch = "wasm32"))]
+            RightPanel::ReadingChat => Self::ReadingChat,
         }
     }
 }
@@ -194,6 +205,11 @@ pub fn default_workspace(rail_side: DockSide) -> Workspace<PanelId> {
     let rect = egui::Rect::from_min_size(egui::pos2(TOOLS_WIDTH + TOOLBAR_INSET, 14.0), egui::vec2(48.0, 400.0));
     let floating = Floating::new(1, toolbar, rect);
     Workspace::new(Layout::new(Some(root), vec![floating]))
+}
+
+/// Add registered panels introduced since this layout was saved, preserving the reader's arrangement.
+pub(crate) fn restore(workspace: &mut Workspace<PanelId>, rail: DockSide) {
+    workspace.reconcile(|_| true, permissions, &default_workspace(rail));
 }
 
 /// The floating quick toolbar sits in the left margin of the page area, as production's does. The page area starts where
@@ -362,7 +378,7 @@ fn edge_name(edge: Option<DockEdge>) -> &'static str {
 /// The side panel that is open, if any: the front tab of the side panels' expanded column. Collapsed to its icons,
 /// the column shows none.
 fn open_side(workspace: &Workspace<PanelId>) -> Option<PanelId> {
-    SIDE.into_iter().find(|panel| workspace.layout().panel_state(panel) == PanelState::Front)
+    SIDE.iter().copied().find(|panel| workspace.layout().panel_state(panel) == PanelState::Front)
 }
 
 /// The label of a side panel, which its icon in the collapsed column and its tab share: production's rail button name.
@@ -379,6 +395,8 @@ fn side_label(panel: RightPanel) -> String {
         RightPanel::Tags => "Tags",
         RightPanel::Search => "Search",
         RightPanel::Compare => "Compare",
+        #[cfg(not(target_arch = "wasm32"))]
+        RightPanel::ReadingChat => "Reading assistant",
     };
     crate::i18n::t(title).to_owned()
 }
@@ -397,6 +415,8 @@ fn side_icon(panel: RightPanel) -> &'static str {
         RightPanel::Tags => "tag",
         RightPanel::Search => "search",
         RightPanel::Compare => "git-compare",
+        #[cfg(not(target_arch = "wasm32"))]
+        RightPanel::ReadingChat => "sparkles",
     }
 }
 
@@ -439,12 +459,13 @@ impl DockSpecs {
         } else {
             // The panel is headed by what it shows: the tool's name, or All tools (production's heading).
             match app.left {
+                LeftPanel::Navigation(nav) => crate::i18n::t(nav.title()),
                 LeftPanel::Tool(id) => super::catalog::group(id).map_or_else(|| crate::i18n::t("All tools"), |g| crate::i18n::t(g.label)),
                 _ => crate::i18n::t("All tools"),
             }
         };
         DockSpecs {
-            side_labels: SIDE.into_iter().filter_map(PanelId::side).map(side_label).collect(),
+            side_labels: SIDE.iter().copied().filter_map(PanelId::side).map(side_label).collect(),
             listed_layers: info.map(|info| info.layer_order.iter().filter(|row| matches!(row.item, pdfcraft_render::LayerItem::Layer(_))).count()),
             comments: info.map(crate::comments_panel::count),
             pages: info.map(|info| info.pages.len()),
@@ -539,7 +560,7 @@ impl DockPanels<PanelId> for Panels<'_> {
 
     fn body(&mut self, panel: &PanelId, ui: &mut Ui, cx: &mut BodyCx<'_>) {
         match panel {
-            PanelId::Tools => crate::panels::left_panel(self.app, ui),
+            PanelId::Tools => crate::panels::left_panel(self.app, ui, cx),
             // The rail and the page area are their groups' `group_view`.
             PanelId::Toolbar | PanelId::Document => {}
             side => {
@@ -707,7 +728,7 @@ pub fn dock(app: &mut PdfCraftApp, ui: &mut Ui) {
         PanelId::Document => true,
         PanelId::Toolbar => toolbar,
         _ if bare => false,
-        PanelId::Tools => !read && !expanded,
+        PanelId::Tools => (!read || matches!(app.left, LeftPanel::Navigation(_))) && !expanded,
         _ => active && !expanded && listed(panel),
     };
     // A reset places the toolbar by the page's edge on a pass that shows the toolbar and the Tools pane: a document that
@@ -851,7 +872,7 @@ fn move_to_edge(app: &mut PdfCraftApp, panel: PanelId, edge: DockEdge) -> Result
 /// Puts the rail, and the side panels that share its edge, on `side`.
 pub(crate) fn set_rail_side(app: &mut PdfCraftApp, side: DockSide) -> Result<(), String> {
     let edge = rail_edge(side);
-    for panel in [PanelId::Toolbar].into_iter().chain(SIDE) {
+    for panel in [PanelId::Toolbar].into_iter().chain(SIDE.iter().copied()) {
         if app.dock.layout().contains(&panel) {
             move_to_edge(app, panel, edge)?;
         }

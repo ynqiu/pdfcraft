@@ -144,6 +144,7 @@ impl PdfCraftApp {
             reopen_last_session: Some(self.reopen_last_session),
             restore_last_view: Some(self.restore_last_view),
             last_views: json_text(&self.last_views_to_save()),
+            reading_bookmarks: Some(self.page_bookmarks.to_save(&self.session)),
             system_title_bar: Some(self.title_bar_choice == TitleBarPref::System),
             reload_changed_files: Some(self.reload_changed_files),
             update_check_at_start: Some(self.update_check_at_start),
@@ -300,11 +301,12 @@ impl PdfCraftApp {
     }
 
     fn apply_dock(&mut self, s: &settings::Dock) {
-        if let Some(workspace) = parsed(&s.dock).and_then(|v| serde_json::from_value(v).ok()) {
-            std::sync::Arc::make_mut(&mut self.dock).replace(workspace);
-        }
         if let Some(side) = s.rail_side.as_deref().and_then(from_name) {
             self.rail_side = side;
+        }
+        if let Some(mut workspace) = parsed(&s.dock).and_then(|v| serde_json::from_value(v).ok()) {
+            crate::side_panels::restore(&mut workspace, self.rail_side);
+            std::sync::Arc::make_mut(&mut self.dock).replace(workspace);
         }
         if let Some(top) = s.rail_controls_top {
             self.rail_controls_top = top;
@@ -356,6 +358,7 @@ impl PdfCraftApp {
             self.restore_last_view = on;
         }
         self.restore_last_views(&parsed(&s.last_views).unwrap_or(serde_json::Value::Null));
+        self.page_bookmarks.saved = s.reading_bookmarks.clone().unwrap_or_default();
         if let Some(on) = s.system_title_bar {
             // The window follows in the next frame (`prepare_raw_input`).
             self.title_bar_choice = if on { TitleBarPref::System } else { TitleBarPref::Integrated };

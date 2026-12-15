@@ -6,8 +6,7 @@ use craft::menu::shortcuts::{DialogState, FixedRow, Options, ShortcutsDialog};
 
 use crate::PdfCraftApp;
 use crate::commands::{
-    ACTUAL_SIZE, COPY, FIND_NEXT, FIND_PREV, FIRST_PAGE, FIT_WIDTH, LAST_PAGE, PAGE_LEVEL, PAGE_NEXT, PAGE_PREV, ROTATE_CCW, ROTATE_CW, SELECT_ALL,
-    ZOOM_IN, ZOOM_OUT,
+    COPY, FIND_NEXT, FIND_PREV, FIRST_PAGE, LAST_PAGE, PAGE_NEXT, PAGE_PREV, ROTATE_CCW, ROTATE_CW, SELECT_ALL, ZOOM_IN, ZOOM_OUT,
 };
 
 /// The open shortcuts window: its state, the keymap it lists and how it behaves.
@@ -62,9 +61,6 @@ fn fixed_rows(ctx: &egui::Context) -> Vec<FixedRow> {
         (key(COPY), tl!("Copy selected text").to_string()),
         (named("Double-click"), tl!("Select a word").to_string()),
         (crate::i18n::key_name("Esc").to_string(), tl!("Clear selection / close find").to_string()),
-        (key(ACTUAL_SIZE), tl!("Actual size").to_string()),
-        (key(PAGE_LEVEL), tl!("Zoom to page level").to_string()),
-        (key(FIT_WIDTH), tl!("Fit to width").to_string()),
         (pair(ZOOM_IN, ZOOM_OUT), scroll),
         (pair(ROTATE_CW, ROTATE_CCW), tl!("Rotate view").to_string()),
         (first_last, tl!("First / last page").to_string()),

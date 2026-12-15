@@ -55,6 +55,7 @@ fn controls(app: &mut PdfCraftApp, ui: &mut Ui, top: bool) {
     // Taken once, in the pass that shows the field, also while the field is not focused.
     let reselect = std::mem::take(&mut view.page_input_reselect);
     let input_id = view.page_input_id();
+    let had_focus = focus::is_focused(ui.ctx(), input_id);
     let (field_rect, _) = ui.allocate_exact_size(field_size, egui::Sense::hover());
     let focus_page = ui.ctx().data_mut(|data| data.remove_temp::<bool>(input_id.with("rail-placement-focus"))).unwrap_or_default();
     let page_field =
@@ -64,7 +65,16 @@ fn controls(app: &mut PdfCraftApp, ui: &mut Ui, top: bool) {
     if !edit.events.is_empty() {
         view.page_input_draft = true;
     }
-    if edit.submitted {
+    // On macOS a native Return can be consumed by the editor before it reports `submitted`.
+    // Only the active page field handles the surviving keydown, after the IME's filtering.
+    let return_pressed = had_focus
+        && !ui.is_sizing_pass()
+        && ui.input(|i| {
+            i.raw.events.iter().any(|event| {
+            matches!(event, egui::Event::Key { key: egui::Key::Enter, pressed: true, repeat: false, modifiers, .. } if modifiers.is_none())
+        })
+        });
+    if edit.submitted || return_pressed {
         let typed = view.page_input.clone();
         view.go_to_typed(&typed, &labels);
         view.page_input_draft = false;
@@ -122,6 +132,7 @@ fn controls(app: &mut PdfCraftApp, ui: &mut Ui, top: bool) {
         for command in [
             "view.layout.single",
             "view.layout.two_up",
+            "view.layout.two_up_cover",
             "view.continuous",
             "view.page_gaps",
             "view.layout.cover",

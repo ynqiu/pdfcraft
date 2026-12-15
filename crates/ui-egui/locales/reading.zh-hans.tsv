@@ -1,0 +1,62 @@
+	Reading assistant	AI 阅读助手
+	Local model	本地模型
+	Refresh models	刷新模型列表
+	Include page image	附上页面图像
+	Ask about the current page, or select a passage to discuss it.	可以询问当前页，也可以先选中一段原文再提问。
+	Start Ollama on this computer and install a chat model, then refresh the list.	请在本机启动 Ollama 并安装对话模型，然后刷新列表。
+	Selection and page image	所选文字和页面图像
+	Page image	页面图像
+	Page text	页面文字
+	Page text and image	页面文字和图像
+	Only part of the page text is available.	本页仅有部分文字可供提问。
+	This page requires a vision model or an OCR text layer.	这页需要支持图像的模型，也可以先运行 OCR 识别文字。
+	Question	问题
+	Answer ready	回答已完成
+	Earlier document revision	修改前的版本
+	Reading the page…	正在阅读页面…
+	Loading page text…	正在读取文字…
+	No readable text. Include the page image or run OCR.	没有可读取的文字。请附上页面图像或运行 OCR。
+	The model worker stopped. Try again.	模型已停止响应，请重试。
+	Ollama took too long to respond. Try a smaller model or a shorter question.	模型响应超时。请尝试较小的模型或缩短问题。
+	Could not reach Ollama. Check that it is running on this computer.	无法连接 Ollama。请确认它正在这台电脑上运行。
+	Ollama returned an unreadable response.	无法读取 Ollama 的响应。
+	Ollama returned no complete answer.	Ollama 没有返回完整回答。
+	Select a locally installed Ollama model.	请选择本机已安装的 Ollama 模型。
+	Enter a question to send to Ollama.	请输入要向本地模型提出的问题。
+	This page is too large to send as an image.	此页面过大，无法作为图像发送。
+	Page bookmarks	阅读书签
+	Your bookmarked pages appear here.	添加的阅读书签会显示在这里。
+	Bookmark current page	为当前页添加书签
+	The page reference could not be read.	无法读取此页的引用。
+	Hide navigation sidebar	隐藏导航侧栏
+	Open PDF in new tab…	在新标签页中打开 PDF…
+	Two-page view with separate cover	双页显示，封面单独成页
+	Ask about this page	询问当前页
+	Summarize this page	总结当前页
+	Translate this page	翻译当前页
+	Summarize the main points.	请用中文总结要点。
+	Translate the passage into Chinese.	请把这段原文翻译成中文。
+	Enter an HTTPS API base URL, or an HTTP URL on this computer. Omit credentials, queries and fragments.	请输入 HTTPS 服务地址，或本机的 HTTP 地址。地址中不能包含账号、密码、查询参数或片段。
+	The request is too large. Use a smaller selection or omit the page image.	请求过大，请缩小选区或关闭页面图片。
+	Enter a model name and a question.	请输入模型名称和问题。
+	Redirects are disabled. Check the API base URL.	服务返回了重定向。请检查 API 地址。
+	Check the API key and access to this model.	请检查 API 密钥和模型访问权限。
+	Check the API base URL and model name.	请检查 API 地址和模型名称。
+	The provider has reached a usage or rate limit.	服务已达到用量或速率限制。
+	Check the model name, input length and image support.	请检查模型名称、输入长度，以及模型是否支持图片。
+	The provider could not complete the request.	服务未能完成请求。
+	The provider returned no readable Chat Completions answer.	服务没有返回可读取的 Chat Completions 答复。
+	The API key has an invalid format.	API 密钥格式无效。
+	The provider took too long to respond.	等待服务答复超时。
+	Connection failed. Check the provider address, network and TLS certificate.	连接失败。请检查服务地址、网络和 TLS 证书。
+	Local Ollama	本地 Ollama
+	OpenAI-compatible	OpenAI 兼容服务
+	Send to {host}	发送至 {host}
+	Connection settings	连接设置
+	Base URL	服务地址（Base URL）
+	Model ID	模型名称
+	API key (optional)	API 密钥（可选）
+	Credentials stay in memory. Changing the URL or key starts a new conversation for this service.	凭据仅保存在内存中。更换地址或密钥会为该服务开始新对话。
+	Enter the service's base URL.	请输入服务地址。
+	Close window	关闭窗口
+	Ollama reached its output limit. Ask for a shorter answer or select a smaller passage.	Ollama 已达到输出长度上限。请要求更简短的回答，或缩小选区后重试。

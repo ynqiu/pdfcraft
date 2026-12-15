@@ -1,0 +1,23 @@
+TabPanel "Reading assistant"
+  Button "Move tab group"
+  Label "Reading assistant"
+  Button "Close Reading assistant"
+  Button "Local Ollama" [off]
+  Button "OpenAI-compatible" [on]
+  DisclosureTriangle "Connection settings"
+  Label = "Base URL"
+  TextInput "Base URL" = "https://api.openai.com/v1"
+  Label = "Model ID"
+  TextInput "Model ID"
+  Label = "API key (optional)"
+  PasswordInput "API key (optional)"
+  Label = "Credentials stay in memory. Changing the URL or key starts a new conversation for this service."
+  Label = "Ask about the current page, or select a passage to discuss it."
+  Label = "Page 1 · Page text"
+  Label = "Send to api.openai.com"
+  Label "Include page image"
+  CheckBox "Include page image" [off]
+  Label = "Question"
+  MultilineTextInput "Question"
+  MultilineTextInput
+  Button "Send" [disabled]

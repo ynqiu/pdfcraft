@@ -34,6 +34,7 @@ pub enum LeftPanel {
     Tool(&'static str),
     /// Prepare a form ▸ Calculation order, a page of its own; Back returns to Prepare a form.
     CalculationOrder,
+    Navigation(crate::ReadingNavigation),
 }
 
 /// Right-hand panels, opened from the rail.
@@ -54,6 +55,8 @@ pub enum RightPanel {
     Search,
     /// Compare files: the differences.
     Compare,
+    #[cfg(not(target_arch = "wasm32"))]
+    ReadingChat,
 }
 
 /// Quick-action bar tools (the vertical floating strip).

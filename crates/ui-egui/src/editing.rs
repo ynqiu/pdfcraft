@@ -1333,6 +1333,18 @@ fn is_form_edit(edit: &Edit) -> bool {
 }
 
 impl PdfCraftApp {
+    fn reveal_outline(&mut self) {
+        if self.left_open() && self.left == crate::LeftPanel::Navigation(crate::ReadingNavigation::Outline) {
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.right() == Some(crate::RightPanel::ReadingChat) {
+            self.show_reading_navigation(crate::ReadingNavigation::Outline);
+            return;
+        }
+        self.set_right(Some(crate::RightPanel::Bookmarks));
+    }
+
     /// Carry out a Bookmarks-panel action as an undoable edit.
     pub fn bookmark_action(&mut self, ctx: &egui::Context, action: crate::panels::BmAction) {
         use crate::panels::BmAction as A;
@@ -1358,7 +1370,7 @@ impl PdfCraftApp {
                 self.apply_edit(ctx, Edit::AddBookmark { parent: vec![], index: n, title: "Untitled".into(), page, left, top });
                 // Like Acrobat: the new bookmark starts in rename mode.
                 crate::panels::bookmarks::start_rename(ctx, id, &[n]);
-                self.set_right(Some(crate::RightPanel::Bookmarks));
+                self.reveal_outline();
                 return;
             }
             A::StartRename(path) => {
@@ -1407,7 +1419,7 @@ impl PdfCraftApp {
                 return;
             }
             A::FromStructure => {
-                self.set_right(Some(crate::RightPanel::Bookmarks));
+                self.reveal_outline();
                 Edit::BookmarksFromStructure
             }
             // A dialog chooses the styles; it makes the edit.

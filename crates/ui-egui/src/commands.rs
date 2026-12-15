@@ -16,9 +16,6 @@ use crate::{Mode, PdfCraftApp, PropsTab, RightPanel, SaveTarget};
 
 /// Chords of the catalog's view commands, for the View menu, tooltips and Help ▸ Keyboard
 /// shortcuts. Keep them in step with the catalog's bindings.
-pub(crate) const ACTUAL_SIZE: Shortcut = Shortcut::cmd("1");
-pub(crate) const PAGE_LEVEL: Shortcut = Shortcut::cmd("0");
-pub(crate) const FIT_WIDTH: Shortcut = Shortcut::cmd("2");
 pub(crate) const ZOOM_IN: Shortcut = Shortcut::cmd("+");
 pub(crate) const ZOOM_OUT: Shortcut = Shortcut::cmd("−");
 pub(crate) const ROTATE_CW: Shortcut = Shortcut::cmd_shift("+");
@@ -49,6 +46,9 @@ pub(crate) fn shortcut_text(shortcut: Shortcut, mac: bool) -> String {
     let mut parts = Vec::new();
     if shortcut.command || shortcut.mac_ctrl {
         parts.push(crate::i18n::key_name("Ctrl"));
+    }
+    if shortcut.alt {
+        parts.push(crate::i18n::key_name("Alt"));
     }
     if shortcut.shift {
         parts.push(crate::i18n::key_name("Shift"));
@@ -470,7 +470,7 @@ impl PdfCraftApp {
 
     fn run_file_command(&mut self, ctx: &egui::Context, id: &str, active: Option<usize>) -> Option<bool> {
         match id {
-            "file.open" => self.open_dialog(),
+            "file.open" | "file.new_tab" => self.open_dialog(),
             "file.open_recent" => match self.recent.first().map(|r| r.path.clone()) {
                 // The palette runs commands without a submenu: open the most recent file.
                 Some(p) => self.open_recent(&p),
@@ -494,6 +494,10 @@ impl PdfCraftApp {
                 None => {}
             },
             "file.close_all" => self.close_all(ctx),
+            #[cfg(not(target_arch = "wasm32"))]
+            "window.close" => {
+                self.request_quit(ctx);
+            }
             // PLAN: assumed the dialog openers are `PdfCraftApp` methods named as the sheet gives them (dialogs A-3..A-10), taking no argument unless the sheet names one.
             "file.revert" => self.ask_revert(),
             "file.properties" => self.open_properties(ctx, PropsTab::Description),
@@ -535,6 +539,29 @@ impl PdfCraftApp {
             "create.images" => self.create_from_images_dialog(),
             "create.clipboard" => self.create_from_clipboard(),
             "optimize.reduce" => self.reduce_file_size(ctx),
+            #[cfg(not(target_arch = "wasm32"))]
+            "ai.ask" | "ai.summary" | "ai.translate" => {
+                if let Some((index, doc)) = self.active_ids() {
+                    let prompt = match id {
+                        "ai.summary" => Some(tl!("Summarize the main points.")),
+                        "ai.translate" => Some(tl!("Translate the passage into Chinese.")),
+                        _ => None,
+                    };
+                    if let Some(prompt) = prompt {
+                        self.reading_chat.draft_for(doc, prompt);
+                    }
+                    self.all_tools_full = false;
+                    self.views[index].organize = false;
+                    if self.full_screen() {
+                        self.set_full_screen(false);
+                    }
+                    if self.hidden_interface().window_ui {
+                        self.toggle_interface();
+                    }
+                    self.reading_chat.focus();
+                    self.set_right(Some(crate::RightPanel::ReadingChat));
+                }
+            }
             "help.shortcuts" => self.open_shortcuts(ctx),
             "help.about" => self.open_about(craft::ui::patterns::form_dialogs::AboutTab::default()),
             "help.check_updates" => self.check_for_updates(),
@@ -550,6 +577,12 @@ impl PdfCraftApp {
                     self.notify(e);
                 }
             }
+            "reader.bookmarks" => self.show_reading_navigation(crate::ReadingNavigation::Bookmarks),
+            "reader.outline" => self.show_reading_navigation(crate::ReadingNavigation::Outline),
+            "reader.comments" => self.show_reading_navigation(crate::ReadingNavigation::Comments),
+            "reader.pages" => self.show_reading_navigation(crate::ReadingNavigation::Pages),
+            "reader.hide_navigation" => self.set_left_open(false),
+            "reader.add_bookmark" => self.bookmark_reading_page(),
             "view.select_tool" => self.quick_tool = crate::QuickTool::Select,
             "view.hand_tool" => self.quick_tool = crate::QuickTool::Hand,
             // Find and replace changes page text, so it runs in Edit text mode (as Acrobat's
@@ -614,8 +647,12 @@ impl PdfCraftApp {
                     }
                 }
             }
-            "view.layout.single" | "view.layout.two_up" => {
+            "view.layout.single" | "view.layout.two_up" | "view.layout.two_up_cover" => {
                 if let Some(v) = active.and_then(|i| self.views.get_mut(i)) {
+                    v.organize = false;
+                    if id != "view.layout.single" {
+                        v.view.cover = id == "view.layout.two_up_cover";
+                    }
                     v.view.display = if id == "view.layout.single" { PageDisplay::Single } else { PageDisplay::TwoUp };
                     v.view.go_to(v.current());
                 }
@@ -775,6 +812,13 @@ impl PdfCraftApp {
             "comment.list" => self.choose_right_panel(Some(RightPanel::Comments)),
             tool if crate::comments::CommentTool::from_command(tool).is_some() => {
                 let Some(tool) = crate::comments::CommentTool::from_command(tool) else { return Some(false) };
+                if self.mode == Mode::Read {
+                    // Show the chosen tool and its controls when annotating from the reading workspace.
+                    self.switch_mode(ctx, Mode::AllTools, false);
+                }
+                if let Some(view) = active.and_then(|i| self.views.get_mut(i)) {
+                    view.organize = false;
+                }
                 self.comment_prefs.group_tool[tool.group()] = tool;
                 self.quick_tool = crate::QuickTool::Comment(tool);
                 // Acrobat opens the Comments panel with the commenting tools, unless the user closed it.

@@ -114,7 +114,9 @@ impl AppServices {
         {
             let clipboard = Clipboard::new(craft::platform::clipboard::SystemClipboard::new());
             let watch = craft::platform::watch::FileWatch::new(wake.clone());
-            Self::new(wake, clipboard, recovery::prepare_platform_recovery_dir(), None, intake, watch)
+            // The upstream release feed distributes a different executable. This local fork is updated from its checkout.
+            let local_build: UpdateSource = Arc::new(|| Err("This local build is updated by rebuilding the project.".into()));
+            Self::new(wake, clipboard, recovery::prepare_platform_recovery_dir(), Some(local_build), intake, watch)
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -466,6 +468,9 @@ impl PdfCraftApp {
             compare_old: None,
             compare_pages: String::new(),
             compare: None,
+            page_bookmarks: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            reading_chat: Default::default(),
             js_console: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             script_pending: None,

@@ -66,6 +66,7 @@ pub enum Needs {
 pub struct Shortcut {
     pub command: bool,
     pub shift: bool,
+    pub alt: bool,
     /// ⌃ on macOS (in addition to ⌘); unused elsewhere.
     pub mac_ctrl: bool,
     /// Key name: a letter, a digit, punctuation such as `,`, or `Delete`.
@@ -75,12 +76,22 @@ pub struct Shortcut {
 impl Shortcut {
     /// ⌘ (Ctrl elsewhere) and `key`.
     pub const fn cmd(key: &'static str) -> Self {
-        Self { command: true, shift: false, mac_ctrl: false, key }
+        Self { command: true, shift: false, alt: false, mac_ctrl: false, key }
     }
 
     /// ⇧⌘ (Ctrl+Shift elsewhere) and `key`.
     pub const fn cmd_shift(key: &'static str) -> Self {
-        Self { command: true, shift: true, mac_ctrl: false, key }
+        Self { command: true, shift: true, alt: false, mac_ctrl: false, key }
+    }
+
+    /// Option and Command on macOS.
+    pub const fn cmd_alt(key: &'static str) -> Self {
+        Self { alt: true, ..Self::cmd(key) }
+    }
+
+    /// Control and Command on macOS.
+    pub const fn cmd_ctrl(key: &'static str) -> Self {
+        Self { mac_ctrl: true, ..Self::cmd(key) }
     }
 
     /// The command modifier on its own, for text such as "⌘-scroll" / "Ctrl-scroll".
@@ -95,6 +106,9 @@ impl Shortcut {
             if self.mac_ctrl {
                 s.push('⌃');
             }
+            if self.alt {
+                s.push('⌥');
+            }
             if self.shift {
                 s.push('⇧');
             }
@@ -108,6 +122,9 @@ impl Shortcut {
             if self.command || self.mac_ctrl {
                 parts.push("Ctrl");
             }
+            if self.alt {
+                parts.push("Alt");
+            }
             if self.shift {
                 parts.push("Shift");
             }
@@ -118,7 +135,7 @@ impl Shortcut {
 
     /// Number of modifiers (more specific shortcuts are matched first).
     pub fn modifier_count(&self) -> usize {
-        usize::from(self.command) + usize::from(self.shift) + usize::from(self.mac_ctrl)
+        usize::from(self.command) + usize::from(self.shift) + usize::from(self.alt) + usize::from(self.mac_ctrl)
     }
 }
 
@@ -129,7 +146,7 @@ pub struct CommandSpec {
     /// Top-level menu it appears in (`File`, `Edit`, `View`, `Pages`, `Help`), if any.
     pub menu: Option<&'static str>,
     shortcut: Option<Shortcut>,
-    shortcut_on_mac: bool,
+    mac_shortcut: Option<Shortcut>,
     pub needs: Needs,
     /// The shortcut also works while a text field has focus.
     pub in_text: bool,
@@ -138,9 +155,13 @@ pub struct CommandSpec {
 }
 
 impl CommandSpec {
+    const fn on_mac(self, shortcut: Option<Shortcut>) -> Self {
+        Self { mac_shortcut: shortcut, ..self }
+    }
+
     /// The binding for this platform. A command can leave a macOS system shortcut unbound.
     pub const fn shortcut_for(&self, mac: bool) -> Option<Shortcut> {
-        if mac && !self.shortcut_on_mac { None } else { self.shortcut }
+        if mac { self.mac_shortcut } else { self.shortcut }
     }
 }
 
@@ -152,7 +173,7 @@ const fn c(
     needs: Needs,
     icon: &'static str,
 ) -> CommandSpec {
-    CommandSpec { id, label, menu, shortcut, shortcut_on_mac: true, needs, in_text: true, icon }
+    CommandSpec { id, label, menu, shortcut, mac_shortcut: shortcut, needs, in_text: true, icon }
 }
 
 /// Like `c`, but the shortcut is left to text fields while one has focus (⌘Z, ⌘A…).
@@ -164,7 +185,7 @@ const fn ct(
     needs: Needs,
     icon: &'static str,
 ) -> CommandSpec {
-    CommandSpec { id, label, menu, shortcut, shortcut_on_mac: true, needs, in_text: false, icon }
+    CommandSpec { id, label, menu, shortcut, mac_shortcut: shortcut, needs, in_text: false, icon }
 }
 
 use Needs::*;
@@ -177,15 +198,35 @@ const HELP: Option<&str> = Some("Help");
 
 /// Every command, in menu order.
 pub const COMMANDS: &[CommandSpec] = &[
+    #[cfg(not(target_arch = "wasm32"))]
+    c("ai.ask", "Ask about this page", None, None, Copying, "sparkles").on_mac(Some(Shortcut::cmd_alt("I"))),
+    #[cfg(not(target_arch = "wasm32"))]
+    c("ai.summary", "Summarize this page", None, None, Copying, "sparkles"),
+    #[cfg(not(target_arch = "wasm32"))]
+    c("ai.translate", "Translate this page", None, None, Copying, "languages"),
+    c("reader.bookmarks", "Personal bookmarks", VIEW, None, Document, "bookmark").on_mac(Some(Shortcut::cmd_alt("1"))),
+    c("reader.outline", "Document outline", VIEW, None, Document, "list").on_mac(Some(Shortcut::cmd_alt("2"))),
+    c("reader.comments", "Annotation list", VIEW, None, Document, "message-square-text").on_mac(Some(Shortcut::cmd_alt("3"))),
+    c("reader.pages", "Page thumbnails", VIEW, None, Document, "layout_grid").on_mac(Some(Shortcut::cmd_alt("4"))),
+    c("reader.hide_navigation", "Hide navigation sidebar", VIEW, None, Document, "panel-left").on_mac(Some(Shortcut::cmd_alt("5"))),
+    c("reader.add_bookmark", "Bookmark current page", PAGES, None, Document, "bookmark-plus").on_mac(Some(Shortcut::cmd("D"))),
     // The tools' bare-key chords: V selects, H pans.
-    c("view.select_tool", "Select", None, Some(Shortcut { command: false, shift: false, mac_ctrl: false, key: "V" }), Document, "mouse_pointer_2"),
-    c("view.hand_tool", "Hand", None, Some(Shortcut { command: false, shift: false, mac_ctrl: false, key: "H" }), Document, "hand"),
+    c(
+        "view.select_tool",
+        "Select",
+        None,
+        Some(Shortcut { command: false, shift: false, alt: false, mac_ctrl: false, key: "V" }),
+        Document,
+        "mouse_pointer_2",
+    ),
+    c("view.hand_tool", "Hand", None, Some(Shortcut { command: false, shift: false, alt: false, mac_ctrl: false, key: "H" }), Document, "hand"),
+    c("file.new_tab", "Open PDF in new tab…", FILE, None, Nothing, "folder_open").on_mac(Some(Shortcut::cmd("T"))),
     c("file.open", "Open…", FILE, Some(Shortcut::cmd("O")), Nothing, "folder_open"),
     c("file.open_recent", "Open Recent", FILE, None, Nothing, "clock"),
     // Shown at the foot of File ▸ Open Recent and on Home, not as its own File menu item.
     c("file.clear_recent", "Clear Recent Files", None, None, Nothing, "trash-2"),
     c("file.pin_folder", "Pin folder to Home…", FILE, None, Nothing, "folder-plus"),
-    c("create.blank", "New blank PDF", FILE, None, Nothing, "file-plus-2"),
+    c("create.blank", "New blank PDF", FILE, None, Nothing, "file-plus-2").on_mac(Some(Shortcut::cmd("N"))),
     c("measure.distance", "Measure distance", None, None, Annotate, "ruler"),
     c("measure.perimeter", "Measure perimeter", None, None, Annotate, "ruler"),
     c("measure.area", "Measure area", None, None, Annotate, "ruler"),
@@ -205,10 +246,12 @@ pub const COMMANDS: &[CommandSpec] = &[
     c("file.save", "Save", FILE, Some(Shortcut::cmd("S")), Document, "save"),
     c("file.save_as", "Save as…", FILE, Some(Shortcut::cmd_shift("S")), Document, "save"),
     c("file.close", "Close file", FILE, Some(Shortcut::cmd("W")), Document, "close"),
-    c("file.close_all", "Close all", FILE, Some(Shortcut::cmd_shift("W")), Document, "close"),
+    c("file.close_all", "Close all", FILE, Some(Shortcut::cmd_shift("W")), Document, "close").on_mac(None),
+    #[cfg(not(target_arch = "wasm32"))]
+    c("window.close", "Close window", Some("Window"), None, Nothing, "close").on_mac(Some(Shortcut::cmd_shift("W"))),
     c("file.revert", "Revert", FILE, None, Undo, "rotate_ccw"),
     c("print.dialog", "Print…", FILE, Some(Shortcut::cmd("P")), Printing, "printer"),
-    c("file.properties", "Document properties…", FILE, Some(Shortcut::cmd("D")), Document, "info"),
+    c("file.properties", "Document properties…", FILE, Some(Shortcut::cmd("D")), Document, "info").on_mac(None),
     c("file.word_count", "Word count…", FILE, None, Copying, "hash"),
     ct("edit.undo", "Undo", EDIT, Some(Shortcut::cmd("Z")), Undo, "undo"),
     ct("edit.redo", "Redo", EDIT, Some(Shortcut::cmd_shift("Z")), Redo, "redo"),
@@ -221,8 +264,9 @@ pub const COMMANDS: &[CommandSpec] = &[
     // Page display: View ▸ Page display and the rail's button list the base layouts as radios and
     // continuous scrolling as a checkbox, so `menu = None` keeps them out of the generated menus.
     // The palette still runs them.
-    c("view.layout.single", "Single page", None, None, Document, "file-text"),
-    c("view.layout.two_up", "Two-page view", None, None, Document, "columns-2"),
+    c("view.layout.single", "Single page", None, None, Document, "file-text").on_mac(Some(Shortcut::cmd("1"))),
+    c("view.layout.two_up_cover", "Two-page view with separate cover", None, None, Document, "columns-2").on_mac(Some(Shortcut::cmd("3"))),
+    c("view.layout.two_up", "Two-page view", None, None, Document, "columns-2").on_mac(Some(Shortcut::cmd("2"))),
     c("view.continuous", "Continuous scrolling", None, None, Document, "swap_vertical"),
     c("view.page_gaps", "Show gaps between pages", None, None, Document, "swap_vertical"),
     c("view.layout.cover", "Show cover page in two-page view", None, None, TwoPageView, "bookmark"),
@@ -230,16 +274,16 @@ pub const COMMANDS: &[CommandSpec] = &[
     c("view.fit_width_scrolling", "Fit to width scrolling", None, None, Document, "swap_horizontal"),
     c("view.fit_one_page", "Fit one full page", None, None, Document, "maximize_2"),
     // In View ▸ Zoom with the view-local zoom keys, so `menu = None` keeps it out of the generated
-    // View menu (where it would show twice). The palette and ⌘3 still run it.
-    c("view.fit_visible", "Fit visible", None, Some(Shortcut::cmd("3")), Document, "scan"),
+    // View menu (where it would show twice). The palette also runs it.
+    c("view.fit_visible", "Fit visible", None, Some(Shortcut::cmd("3")), Document, "scan").on_mac(None),
     c("view.marquee_zoom", "Marquee zoom", VIEW, None, Document, "zoom_in"),
     // The view-local zoom, rotation and page-step commands: the catalogue places them in the View menu
     // and adds their further default chords.
     c("view.zoom.in", "Zoom in", None, Some(Shortcut::cmd("+")), Document, "zoom_in"),
     c("view.zoom.out", "Zoom out", None, Some(Shortcut::cmd("−")), Document, "zoom_out"),
-    c("view.zoom.page_level", "Zoom to page level", None, Some(Shortcut::cmd("0")), Document, "maximize_2"),
-    c("view.zoom.actual_size", "Actual size", None, Some(Shortcut::cmd("1")), Document, "scan"),
-    c("view.zoom.fit_width", "Fit to width", None, Some(Shortcut::cmd("2")), Document, "move-horizontal"),
+    c("view.zoom.page_level", "Zoom to page level", None, Some(Shortcut::cmd("0")), Document, "maximize_2").on_mac(None),
+    c("view.zoom.actual_size", "Actual size", None, Some(Shortcut::cmd("1")), Document, "scan").on_mac(Some(Shortcut::cmd("0"))),
+    c("view.zoom.fit_width", "Fit to width", None, Some(Shortcut::cmd("2")), Document, "move-horizontal").on_mac(None),
     c("view.rotate.cw", "Rotate view clockwise", None, Some(Shortcut::cmd_shift("+")), Document, "rotate_cw"),
     c("view.rotate.ccw", "Rotate view counterclockwise", None, Some(Shortcut::cmd_shift("−")), Document, "rotate_ccw"),
     c("view.first_page", "First page", None, Some(Shortcut::cmd_shift("Up")), Document, "chevrons_left"),
@@ -257,21 +301,29 @@ pub const COMMANDS: &[CommandSpec] = &[
     c("comment.paste", "Paste comments", EDIT, None, Annotate, "clipboard-paste"),
     c("edit.column_select", "Column select", EDIT, None, Document, "text-select"),
     c("edit.snapshot", "Take a snapshot", EDIT, None, Copying, "camera"),
-    c("view.full_screen", "Full screen mode", VIEW, Some(Shortcut::cmd("L")), Document, "maximize"),
+    c("view.full_screen", "Full screen mode", VIEW, Some(Shortcut::cmd("L")), Document, "maximize").on_mac(Some(Shortcut::cmd_shift("L"))),
     // The window fills the screen and keeps its menu bar and panels (#7954): F11, as in browsers
     // and most desktop apps. macOS keeps its own ⌃⌘F and green button, so F11 stays unbound there.
     CommandSpec {
-        shortcut_on_mac: false,
+        mac_shortcut: None,
         ..c(
             "view.full_screen_with_menu_bar",
             "Full screen mode with menu bar",
             VIEW,
-            Some(Shortcut { command: false, shift: false, mac_ctrl: false, key: "F11" }),
+            Some(Shortcut { command: false, shift: false, alt: false, mac_ctrl: false, key: "F11" }),
             Nothing,
             "monitor",
         )
     },
-    c("view.read_mode", "Read mode", VIEW, Some(Shortcut { command: true, shift: false, mac_ctrl: true, key: "H" }), Document, "book-open"),
+    c(
+        "view.read_mode",
+        "Read mode",
+        VIEW,
+        Some(Shortcut { command: true, shift: false, alt: false, mac_ctrl: true, key: "H" }),
+        Document,
+        "book-open",
+    )
+    .on_mac(None),
     // Split view (Acrobat's Window ▸ Split): the current document in two panes, or back to one;
     // a tab's right-click menu also splits right or down with any tab.
     c("view.split", "Split", VIEW, Some(Shortcut::cmd("\\")), Document, "columns-2"),
@@ -281,24 +333,39 @@ pub const COMMANDS: &[CommandSpec] = &[
         "view.toggle_interface",
         "Show or hide toolbars and panels",
         VIEW,
-        Some(Shortcut { command: false, shift: false, mac_ctrl: false, key: "F8" }),
+        Some(Shortcut { command: false, shift: false, alt: false, mac_ctrl: false, key: "F8" }),
         Document,
         "panel-left",
     ),
     // Browsers' tab keys (#1542): Ctrl+Tab on every platform, ⌃Tab rather than ⌘Tab on macOS,
     // where the system takes ⌘Tab. They follow the tabs' order on screen and wrap around, and
     // also run from Combine files, which has no document open.
-    c("view.next_tab", "Next tab", VIEW, Some(Shortcut { command: false, shift: false, mac_ctrl: true, key: "Tab" }), Nothing, "chevron_right"),
-    c("view.previous_tab", "Previous tab", VIEW, Some(Shortcut { command: false, shift: true, mac_ctrl: true, key: "Tab" }), Nothing, "chevron_left"),
+    c(
+        "view.next_tab",
+        "Next tab",
+        VIEW,
+        Some(Shortcut { command: false, shift: false, alt: false, mac_ctrl: true, key: "Tab" }),
+        Nothing,
+        "chevron_right",
+    ),
+    c(
+        "view.previous_tab",
+        "Previous tab",
+        VIEW,
+        Some(Shortcut { command: false, shift: true, alt: false, mac_ctrl: true, key: "Tab" }),
+        Nothing,
+        "chevron_left",
+    ),
     // View-local history also appears in the Page navigation section; don't duplicate its menu.
     c("view.previous_view", "Previous view", None, Some(Shortcut::cmd("[")), Document, "chevron_left"),
     c("view.next_view", "Next view", None, Some(Shortcut::cmd("]")), Document, "chevron_right"),
-    c("view.focus_page_input", "Go to page…", VIEW, Some(Shortcut::cmd_shift("N")), Document, "text-cursor-input"),
+    c("view.focus_page_input", "Go to page…", VIEW, Some(Shortcut::cmd_shift("N")), Document, "text-cursor-input")
+        .on_mac(Some(Shortcut::cmd_alt("G"))),
     c(
         "view.side_panel",
         "Show or hide the side panel",
         VIEW,
-        Some(Shortcut { command: false, shift: false, mac_ctrl: false, key: "F4" }),
+        Some(Shortcut { command: false, shift: false, alt: false, mac_ctrl: false, key: "F4" }),
         Nothing,
         "panel-right",
     ),
@@ -306,30 +373,30 @@ pub const COMMANDS: &[CommandSpec] = &[
         "view.tools_pane",
         "Show or hide the Tools panel",
         VIEW,
-        Some(Shortcut { command: false, shift: true, mac_ctrl: false, key: "F4" }),
+        Some(Shortcut { command: false, shift: true, alt: false, mac_ctrl: false, key: "F4" }),
         Nothing,
         "panel-left",
     ),
-    c("view.rulers", "Rulers", VIEW, Some(Shortcut::cmd("R")), Document, "ruler"),
+    c("view.rulers", "Rulers", VIEW, Some(Shortcut::cmd("R")), Document, "ruler").on_mac(None),
     c("ui.dock.reset", "Reset side panels", VIEW, None, Nothing, "settings"),
     c("view.theme", "Switch light / dark theme", None, None, Nothing, "moon"),
     c("view.theme.system", "Use system setting", None, None, Nothing, "settings"),
     c("view.theme.light", "Light gray", None, None, Nothing, "sun"),
     c("view.theme.dark", "Dark gray", None, None, Nothing, "moon"),
     // Command+M belongs to Minimize on macOS; Ctrl+M opens Comments elsewhere (#3741).
-    CommandSpec { shortcut_on_mac: false, ..c("comment.list", "Comments panel", VIEW, Some(Shortcut::cmd("M")), Document, "message-square-text") },
-    c("comment.note", "Add a sticky note", None, None, Annotate, "sticky-note"),
-    c("comment.freetext", "Add a text box", None, None, Annotate, "type"),
-    c("comment.highlight", "Highlight text", None, None, Annotate, "highlighter"),
-    c("comment.underline", "Underline text", None, None, Annotate, "text_underline"),
-    c("comment.strikeout", "Strikethrough text", None, None, Annotate, "text_strikethrough"),
+    CommandSpec { mac_shortcut: None, ..c("comment.list", "Comments panel", VIEW, Some(Shortcut::cmd("M")), Document, "message-square-text") },
+    c("comment.note", "Add a sticky note", None, None, Annotate, "sticky-note").on_mac(Some(Shortcut::cmd_ctrl("N"))),
+    c("comment.freetext", "Add a text box", None, None, Annotate, "type").on_mac(Some(Shortcut::cmd_ctrl("T"))),
+    c("comment.highlight", "Highlight text", None, None, Annotate, "highlighter").on_mac(Some(Shortcut::cmd_ctrl("H"))),
+    c("comment.underline", "Underline text", None, None, Annotate, "text_underline").on_mac(Some(Shortcut::cmd_ctrl("U"))),
+    c("comment.strikeout", "Strikethrough text", None, None, Annotate, "text_strikethrough").on_mac(Some(Shortcut::cmd_ctrl("S"))),
     c("comment.squiggly", "Squiggly underline text", None, None, Annotate, "spline"),
     c("comment.freehand_highlight", "Freehand-Highlight", None, None, Annotate, "freehand-highlighter"),
-    c("comment.ink", "Draw freehand", None, None, Annotate, "pencil"),
-    c("comment.line", "Draw a line", None, None, Annotate, "minus"),
-    c("comment.arrow", "Draw an arrow", None, None, Annotate, "move-right"),
-    c("comment.square", "Draw a rectangle", None, None, Annotate, "square"),
-    c("comment.circle", "Draw an oval", None, None, Annotate, "circle"),
+    c("comment.ink", "Draw freehand", None, None, Annotate, "pencil").on_mac(Some(Shortcut::cmd_ctrl("P"))),
+    c("comment.line", "Draw a line", None, None, Annotate, "minus").on_mac(Some(Shortcut::cmd_ctrl("L"))),
+    c("comment.arrow", "Draw an arrow", None, None, Annotate, "move-right").on_mac(Some(Shortcut::cmd_ctrl("A"))),
+    c("comment.square", "Draw a rectangle", None, None, Annotate, "square").on_mac(Some(Shortcut::cmd_ctrl("R"))),
+    c("comment.circle", "Draw an oval", None, None, Annotate, "circle").on_mac(Some(Shortcut::cmd_ctrl("O"))),
     c("comment.polygon", "Draw a polygon", None, None, Annotate, "pentagon"),
     c("comment.polyline", "Draw connected lines", None, None, Annotate, "spline"),
     c("comment.cloud", "Draw a cloud", None, None, Annotate, "cloud"),
@@ -337,7 +404,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     c("comment.caret", "Insert text", None, None, Annotate, "message-square-text"),
     c("comment.replace", "Replace text", None, None, Annotate, "replace"),
     c("comment.attach", "Attach a file", None, None, Annotate, "paperclip"),
-    c("comment.eraser", "Erase drawings", None, None, Annotate, "eraser"),
+    c("comment.eraser", "Erase drawings", None, None, Annotate, "eraser").on_mac(Some(Shortcut::cmd_ctrl("E"))),
     c("form.fields", "Form fields panel", VIEW, None, Document, "list"),
     c("form.clear", "Clear form", EDIT, None, FillForms, "eraser"),
     c("comment.flatten", "Flatten comments", None, None, HasComments, "layers"),
@@ -445,13 +512,13 @@ pub const COMMANDS: &[CommandSpec] = &[
     c("protect.remove", "Remove security", FILE, None, ProtectedSecurity, "lock_open"),
     c("protect.unlock", "Enter permissions password…", None, None, Unlock, "lock_open"),
     c("protect.properties", "Security properties…", FILE, None, Document, "shield-check"),
-    c("page.organize", "Organize pages", PAGES, None, Document, "layout_grid"),
-    c("bookmark.add", "New bookmark", PAGES, Some(Shortcut::cmd("B")), Assembly, "bookmark-plus"),
+    c("page.organize", "Organize pages", PAGES, None, Document, "layout_grid").on_mac(Some(Shortcut::cmd("4"))),
+    c("bookmark.add", "New bookmark", PAGES, Some(Shortcut::cmd("B")), Assembly, "bookmark-plus").on_mac(Some(Shortcut::cmd_shift("D"))),
     c("bookmark.from_structure", "New bookmarks from structure", PAGES, None, Assembly, "list"),
     // Bookmarks from the lines set in chosen text styles, for headings that aren't tagged (#1693).
     c("bookmark.from_text_styles", "New bookmarks from text styles…", PAGES, None, Assembly, "list"),
-    c("page.rotate", "Rotate pages clockwise", PAGES, None, Assembly, "rotate_cw"),
-    c("page.rotate_ccw", "Rotate pages counterclockwise", PAGES, None, Assembly, "rotate_ccw"),
+    c("page.rotate", "Rotate pages clockwise", PAGES, None, Assembly, "rotate_cw").on_mac(Some(Shortcut::cmd("R"))),
+    c("page.rotate_ccw", "Rotate pages counterclockwise", PAGES, None, Assembly, "rotate_ccw").on_mac(Some(Shortcut::cmd("L"))),
     c("page.delete", "Delete pages", PAGES, None, Assembly, "trash-2"),
     c("page.insert_blank", "Insert blank page", PAGES, None, Assembly, "new_file"),
     c("page.rotate_dialog", "Rotate pages…", PAGES, None, Assembly, "rotate_cw"),
@@ -573,7 +640,9 @@ mod tests {
         let s = command("file.save_as").unwrap().shortcut.unwrap();
         assert_eq!(s.label(true), "⇧⌘S");
         assert_eq!(s.label(false), "Ctrl+Shift+S");
-        assert_eq!(command("view.read_mode").unwrap().shortcut.unwrap().label(true), "⌃⌘H");
+        assert_eq!(command("comment.highlight").unwrap().shortcut_for(true).unwrap().label(true), "⌃⌘H");
+        assert_eq!(command("view.read_mode").unwrap().shortcut_for(false).unwrap().label(false), "Ctrl+H");
+        assert_eq!(command("view.focus_page_input").unwrap().shortcut_for(true).unwrap().label(true), "⌥⌘G");
         assert_eq!(command("comment.list").unwrap().shortcut_for(false).unwrap().label(false), "Ctrl+M");
         assert_eq!(Shortcut::cmd("+").label(false), "Ctrl++");
         assert_eq!(Shortcut::cmd_shift("−").label(true), "⇧⌘−");

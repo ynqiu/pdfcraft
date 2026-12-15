@@ -96,6 +96,14 @@ fn panel<'h>(h: &'h Harness<'static, PdfCraftApp>, label: &'static str) -> Node<
     h.get_by_role_and_label(Role::TabPanel, label)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn reading_assistant_configuration_snapshot() {
+    let (h, name) = open(RightPanel::ReadingChat);
+    assert_eq!(support::right(h.state()), Some(RightPanel::ReadingChat));
+    check(&h, name, "Reading assistant").unwrap_or_else(|difference| panic!("{difference}"));
+}
+
 /// One line per node that says something: layout containers are skipped (their children move up a
 /// level) and text runs repeat their label.
 fn describe(node: &Node<'_>, depth: usize, out: &mut String) {
@@ -165,7 +173,7 @@ fn check(h: &Harness<'static, PdfCraftApp>, name: &str, label: &'static str) -> 
 }
 
 /// Every panel, in the order of the rail.
-const ALL: [RightPanel; 11] = [
+const ALL: &[RightPanel] = &[
     RightPanel::Comments,
     RightPanel::Bookmarks,
     RightPanel::Pages,
@@ -177,6 +185,8 @@ const ALL: [RightPanel; 11] = [
     RightPanel::Tags,
     RightPanel::Search,
     RightPanel::Compare,
+    #[cfg(not(target_arch = "wasm32"))]
+    RightPanel::ReadingChat,
 ];
 
 /// Opens `p` with something in it and names its snapshot. No wildcard on purpose: a new
@@ -191,6 +201,14 @@ fn open(p: RightPanel) -> (Harness<'static, PdfCraftApp>, &'static str) {
         RightPanel::Attachments => "attachments",
         RightPanel::Signatures => "signatures",
         RightPanel::Tags => "tags",
+        #[cfg(not(target_arch = "wasm32"))]
+        RightPanel::ReadingChat => {
+            // The configured-service form has the same controls regardless of the computer's installed Ollama models.
+            let mut h = harness("reading_chat");
+            h.get_by_label("OpenAI-compatible").click();
+            h.run_steps(3);
+            return (h, "reading_chat");
+        }
         RightPanel::Accessibility => {
             let mut h = harness("none");
             assert!(h.execute("a11y.check"));
@@ -243,7 +261,7 @@ fn open(p: RightPanel) -> (Harness<'static, PdfCraftApp>, &'static str) {
 #[test]
 fn every_panel_matches_its_snapshot() {
     let mut failures = Vec::new();
-    for p in ALL {
+    for &p in ALL {
         let (h, name) = open(p);
         assert_eq!(crate::support::right(h.state()), Some(p), "{name} opens its own panel");
         let label = match p {
@@ -258,6 +276,8 @@ fn every_panel_matches_its_snapshot() {
             RightPanel::Tags => "Tags",
             RightPanel::Search => "Search",
             RightPanel::Compare => "Compare",
+            #[cfg(not(target_arch = "wasm32"))]
+            RightPanel::ReadingChat => "Reading assistant",
         };
         if let Err(e) = check(&h, name, label) {
             failures.push(e);

@@ -46,7 +46,7 @@ pub(crate) const EXTRA: &[(&str, &str, Option<Shortcut>)] = &[
     (QUIT, "Quit", Some(Shortcut::cmd("Q"))),
     (CUT, "Cut", Some(Shortcut::cmd("X"))),
     (PASTE, "Paste", Some(Shortcut::cmd("V"))),
-    (DELETE, "Delete", Some(Shortcut { command: false, shift: false, mac_ctrl: false, key: "Delete" })),
+    (DELETE, "Delete", Some(Shortcut { command: false, shift: false, alt: false, mac_ctrl: false, key: "Delete" })),
     (SELECT_ALL, "Select all", Some(crate::commands::SELECT_ALL)),
     (NO_RECENT, "No recent files", None),
     (FIT_HEIGHT, "Fit to height", None),
@@ -65,6 +65,8 @@ pub(crate) const PANELS: &[(RightPanel, &str, &str)] = &[
     (RightPanel::Tags, "tags", "Tags"),
     (RightPanel::Search, "search", "Search"),
     (RightPanel::Compare, "compare", "Compare"),
+    #[cfg(not(target_arch = "wasm32"))]
+    (RightPanel::ReadingChat, "reading_chat", "Reading assistant"),
 ];
 
 /// The English titles of the menus and submenus, for the bar's mnemonics in languages whose
@@ -100,6 +102,7 @@ const SEP: &str = "---";
 /// lacks); print.
 const FILE: &[&str] = &[
     "file.open",
+    "file.new_tab",
     "file.open_recent",
     "file.pin_folder",
     SEP,
@@ -159,6 +162,7 @@ const NAVIGATION: &[&str] = &["view.focus_page_input", SEP, "view.previous_view"
 const DISPLAY: &[&str] = &[
     "view.layout.single",
     "view.layout.two_up",
+    "view.layout.two_up_cover",
     SEP,
     "view.continuous",
     "view.page_gaps",
@@ -170,7 +174,18 @@ const DISPLAY: &[&str] = &[
 const THEMES: &[&str] = &["view.theme.system", "view.theme.light", "view.theme.dark"];
 const SHOW_HIDE: &[&str] = &["view.rulers"];
 const PANES: &[&str] = &["view.side_panel", "view.tools_pane", "view.split"];
-const PANE_COMMANDS: &[&str] = &["comment.list", "form.fields", "ui.dock.reset"];
+const PANE_COMMANDS: &[&str] = &[
+    #[cfg(not(target_arch = "wasm32"))]
+    "ai.ask",
+    "reader.bookmarks",
+    "reader.outline",
+    "reader.comments",
+    "reader.pages",
+    "reader.hide_navigation",
+    "comment.list",
+    "form.fields",
+    "ui.dock.reset",
+];
 const MODES: &[&str] = &["view.full_screen", "view.full_screen_with_menu_bar", "view.read_mode", crate::viewer_prefs::TOGGLE];
 const PAGES: &[&str] = &[
     "page.organize",
@@ -193,6 +208,7 @@ const PAGES: &[&str] = &[
     "page.number",
     "page.properties",
     SEP,
+    "reader.add_bookmark",
     "bookmark.add",
     "bookmark.from_structure",
     "bookmark.from_text_styles",
@@ -223,7 +239,12 @@ const SIGN: &[&str] = &[
     "sign.validate",
     "sign.panel",
 ];
-const WINDOW: &[&str] = &["view.next_tab", "view.previous_tab"];
+const WINDOW: &[&str] = &[
+    "view.next_tab",
+    "view.previous_tab",
+    #[cfg(not(target_arch = "wasm32"))]
+    "window.close",
+];
 const HELP: &[&str] =
     &["help.shortcuts", SEP, "help.app_page", "help.github", "help.website", "help.discord", SEP, "help.check_updates", SEP, "help.about"];
 
@@ -264,7 +285,7 @@ pub(crate) fn menu_path(id: &str) -> Option<&'static [&'static str]> {
 /// the Control key on macOS. `None` for a key craft-keymap doesn't name.
 pub(crate) fn chord(s: Shortcut) -> Option<Chord> {
     let key = Key::parse(s.key)?;
-    Some(Chord::new(Mods { cmd: s.command, ctrl: s.mac_ctrl, alt: false, shift: s.shift }, key))
+    Some(Chord::new(Mods { cmd: s.command, ctrl: s.mac_ctrl, alt: s.alt, shift: s.shift }, key))
 }
 
 fn extra(id: &str) -> Option<&'static (&'static str, &'static str, Option<Shortcut>)> {
@@ -449,7 +470,7 @@ impl PdfCraftApp {
         if let Some(c) = shortcut.and_then(chord) {
             item = item.shortcut(c);
         }
-        if matches!(id, "view.layout.single" | "view.layout.two_up") || THEMES.contains(&id) {
+        if matches!(id, "view.layout.single" | "view.layout.two_up" | "view.layout.two_up_cover") || THEMES.contains(&id) {
             item = item.radio(false);
         }
         item.into()
@@ -696,7 +717,7 @@ mod tests {
         assert_eq!(
             sections(file),
             [
-                vec!["file.open", recent.as_str(), "file.pin_folder", ">Create"],
+                vec!["file.open", "file.new_tab", recent.as_str(), "file.pin_folder", ">Create"],
                 vec!["file.save", "file.save_as"],
                 vec!["optimize.reduce", "optimize.advanced", ">Export"],
                 vec![">Protect"],

@@ -62,7 +62,9 @@ const fn menu_item(label: &'static str, icon: &'static str, actions: &'static [&
     ToolItem { label, icon, command, availability: Ready, actions }
 }
 
-use Availability::{Planned, Provider, Ready};
+use Availability::{Planned, Ready};
+
+const READING_ASSISTANT: Availability = if cfg!(target_arch = "wasm32") { Availability::Provider } else { Ready };
 
 const RED: [u8; 3] = [0xE0, 0x3E, 0x3E];
 const PURPLE: [u8; 3] = [0x8E, 0x4E, 0xE6];
@@ -535,13 +537,13 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
         icon: "sparkles",
         hue: PINK,
         badge: Some("Optional"),
-        availability: Provider,
+        availability: READING_ASSISTANT,
         sections: &[ToolSection {
             title: "Bring your own model (off by default)",
             items: &[
-                item("Summarize", "sparkles", "ai.summary", Provider),
-                item("Ask about this document", "message-circle-reply", "ai.ask", Provider),
-                item("Translate", "languages", "ai.translate", Provider),
+                item("Summarize", "sparkles", "ai.summary", READING_ASSISTANT),
+                item("Ask about this page", "message-circle-reply", "ai.ask", READING_ASSISTANT),
+                item("Translate", "languages", "ai.translate", READING_ASSISTANT),
             ],
         }],
     },
