@@ -104,12 +104,15 @@ impl ReadingChat {
             self.picker.group = self.service.into();
             self.picker.request_catalog = self.service == Service::Compatible;
         }
-        let popup = Popup::menu(trigger)
-            .align(egui::emath::RectAlign::TOP_END)
-            .width(panel_width.clamp(150.0, 340.0).min(trigger.ctx.content_rect().width()))
-            .close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+        let outer_width = panel_width.min(trigger.ctx.content_rect().width()).min(480.0);
+        let popup =
+            Popup::menu(trigger).align(egui::emath::RectAlign::TOP_END).width(outer_width).close_behavior(PopupCloseBehavior::CloseOnClickOutside);
         let Some(action) = popup
             .show(|ui| {
+                // The popup Area uses its default width only for the first layout proposal.
+                // Fix the content width too, so a short tab cannot shrink the whole menu.
+                let frame = egui::Frame::popup(ui.style());
+                ui.set_width((outer_width - frame.total_margin().sum().x).max(1.0));
                 let mut action = None;
                 ui.horizontal_wrapped(|ui| {
                     for (group, label) in
@@ -290,7 +293,7 @@ impl ReadingChat {
 
 fn choice(ui: &mut Ui, selected: bool, label: &str) -> bool {
     let visible = if selected { format!("✓  {label}") } else { label.to_owned() };
-    ui.add_sized([ui.available_width(), ui.spacing().interact_size.y], Button::selectable(selected, visible).truncate())
+    ui.add(Button::selectable(selected, visible).min_size(egui::vec2(ui.available_width(), ui.spacing().interact_size.y)).wrap())
         .accessible_name(label)
         .on_hover_text(label)
         .clicked()
@@ -299,6 +302,30 @@ fn choice(ui: &mut Ui, selected: bool, label: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn provider_tabs_share_one_row_in_a_reader_sidebar() {
+        use craft::ui::testing::Fixture;
+
+        let mut reading = ReadingChat::default();
+        reading.models.asked = true;
+        reading.models.names = vec!["a-model-with-a-longer-display-name".into()];
+        let mut fixture = Fixture::new(move |ui| {
+            let button = trigger(ui, reading.picker_label(), true);
+            reading.model_popup(DocId(1), &button, 360.0);
+        });
+        fixture.settle();
+        let opener = fixture.by_label(tl!("Switch model")).unwrap();
+        fixture.click(&opener);
+        fixture.settle();
+        let local = fixture.by_label("Ollama").unwrap().rect;
+        let remote = fixture.by_label(tl!("OpenAI-compatible")).unwrap().rect;
+        let assistants = fixture.by_label(tl!("Local assistants")).unwrap().rect;
+        let model = fixture.by_label("a-model-with-a-longer-display-name").unwrap().rect;
+        assert!(local.right() <= remote.left() && remote.right() <= assistants.left());
+        assert!(remote.y_range().contains(local.center().y) && assistants.y_range().contains(local.center().y));
+        assert!(model.width() >= assistants.right() - local.left());
+    }
 
     #[test]
     fn current_draft_follows_the_choice_and_restores_each_earlier_draft() {

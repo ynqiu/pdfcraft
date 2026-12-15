@@ -640,6 +640,7 @@ pub(crate) fn composer(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         host: destination.as_deref().ok(),
         note,
     };
+    let panel_width = ui.available_width();
     let (send, model_button) = editor.show(ui, chat, &mut app.reading_chat.focus_requested, &model_label);
     if send {
         let passage_start = selection.and_then(|_| {
@@ -655,7 +656,7 @@ pub(crate) fn composer(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         };
         submit(app, ui.ctx(), id, source, evidence);
     } else {
-        app.reading_chat.model_popup(id, &model_button, ui.available_width());
+        app.reading_chat.model_popup(id, &model_button, panel_width);
     }
 }
 

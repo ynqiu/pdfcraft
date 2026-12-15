@@ -57,7 +57,7 @@ pub(super) fn paint(ui: &Ui, canvas: Rect) {
             let Some(list) = graphics.get_mut(layer) else { return };
             list.mutate_shape(slot, |entry| {
                 let Shape::Vec(shapes) = &mut entry.shape else { return };
-                let Some([Shape::Rect(track), Shape::Rect(thumb)]) = shapes.chunks_exact_mut(2).nth(index) else { return };
+                let Some([Shape::Rect(track), Shape::Rect(thumb)]) = shapes.as_chunks_mut::<2>().0.get_mut(index) else { return };
                 for shape in [&mut *track, thumb] {
                     if key == PartKey::new("horizontal") {
                         shape.rect.min.y = hit.bottom() - thickness.min(hit.height());

@@ -110,7 +110,7 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                     return;
                 }
                 if compact_modes {
-                    let button = IconButton::new(IconId::new("layout-grid")).label(tl!("Modes")).popup(PopupKind::Menu).show(ui);
+                    let button = IconButton::new(IconId::new("layout_grid")).label(tl!("Modes")).popup(PopupKind::Menu).show(ui);
                     Menu::new(tl!("Modes")).opened_by(&button.response, Trigger::Press).show(ui, |ui, _| {
                         for (mode, label) in MODES {
                             if MenuItem::new(tl!(label)).show(ui).ran {
