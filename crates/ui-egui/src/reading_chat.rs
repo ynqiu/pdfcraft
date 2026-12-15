@@ -75,23 +75,29 @@ impl ReadingChat {
         self.conversations.retain(|(doc, _), _| *doc != id);
     }
 
-    fn connection_ui(&mut self, ui: &mut egui::Ui) -> (Reply<String>, bool) {
+    fn connection_ui(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.service, Service::Local, tl!("Local Ollama"));
             ui.selectable_value(&mut self.service, Service::Compatible, tl!("OpenAI-compatible"));
         });
         match self.service {
-            Service::Local => {
-                self.models.show(ui);
-                (Ok("127.0.0.1:11434".to_owned()), !self.models.names.is_empty())
-            }
+            Service::Local => self.models.show(ui),
             Service::Compatible => {
                 if self.remote.settings(ui, &mut self.remote_models) {
                     self.connection_epoch = self.connection_epoch.wrapping_add(1);
                     self.conversations.retain(|(_, service), _| *service != Service::Compatible);
                 }
-                (self.remote.host(), self.remote.has_model())
+                if let Err(error) = self.remote.host() {
+                    ui.add(egui::Label::new(error).wrap());
+                }
             }
+        }
+    }
+
+    fn destination(&self) -> (Reply<String>, bool) {
+        match self.service {
+            Service::Local => (Ok("127.0.0.1:11434".to_owned()), !self.models.names.is_empty()),
+            Service::Compatible => (self.remote.host(), self.remote.has_model()),
         }
     }
 }
@@ -225,15 +231,19 @@ impl Conversation {
 
     fn transcript(&self, ui: &mut egui::Ui, generation: u64) -> Option<Source> {
         let mut jump = None;
-        let height = (ui.available_height().min(ui.clip_rect().height()) - 170.0).max(60.0);
-        egui::ScrollArea::vertical().id_salt("reading-chat-history").max_height(height).auto_shrink([false, false]).stick_to_bottom(true).show(
-            ui,
-            |ui| {
+        let height = ui.available_rect_before_wrap().intersect(ui.clip_rect()).height().max(0.0);
+        egui::ScrollArea::vertical()
+            .id_salt("reading-chat-history")
+            .max_height(height)
+            .min_scrolled_height(0.0)
+            .auto_shrink([false, false])
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
                 if self.turns.is_empty() {
                     ui.label(tl!("Ask about the current page, or select a passage to discuss it."));
                 }
                 for turn in &self.turns {
-                    ui.strong(&turn.question);
+                    ui.add(egui::Label::new(egui::RichText::new(&turn.question).strong()).wrap());
                     match &turn.result {
                         None => {
                             ui.weak(tl!("Reading the page…"));
@@ -255,8 +265,7 @@ impl Conversation {
                     }
                     ui.separator();
                 }
-            },
-        );
+            });
         jump
     }
 
@@ -314,7 +323,7 @@ fn limited(text: &str, max_chars: usize) -> String {
     }
 }
 
-/// The right dock draws this alongside the page.
+/// The dock reserves its footer before laying out the scrollable body.
 pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let Some((index, id)) = app.active_ids() else { return };
     let Some(doc) = app.session.get(id) else { return };
@@ -323,73 +332,23 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         ui.label(crate::copy_refused());
         return;
     }
-    let view = &app.views[index];
-    let page = view.current();
-    let Some(info) = doc.info.pages.get(page) else { return };
-    let selection = view.session.text.selection.filter(|s| s.pages() == (page..=page));
-    let layer = view.session.texts.get(&page);
-    let needs_image = layer.is_some_and(|text| text.glyphs.is_empty()) || view.session.text_failed.contains(&page);
     let generation = doc.edit_generation();
-    let (destination, configured) = app.reading_chat.connection_ui(ui);
+    let viewport = ui.available_rect_before_wrap().intersect(ui.clip_rect());
+    egui::ScrollArea::vertical()
+        .id_salt("reading-chat-settings")
+        .max_height((viewport.height() * 0.52).max(0.0))
+        .min_scrolled_height(0.0)
+        .auto_shrink([false, true])
+        .show(ui, |ui| app.reading_chat.connection_ui(ui));
     ui.separator();
-
     let chat = app.reading_chat.conversations.entry((id, app.reading_chat.service)).or_default();
     if !ui.is_sizing_pass() {
         chat.update(ui.ctx());
     }
-    let jump = ui.push_id(id.0, |ui| chat.transcript(ui, generation)).inner;
-    let image = needs_image || chat.include_image;
-    let source = Source {
-        page,
-        label: info.label.clone(),
-        generation,
-        selection,
-        passage_start: None,
-        page_text: layer.is_some_and(|text| !text.is_empty()),
-        image,
-    };
-    ui.small(source.label());
-    if selection.is_none() && layer.is_some_and(|p| p.truncated || p.glyphs.len() > MAX_PAGE_CHARS) {
-        ui.small(tl!("Only part of the page text is available."));
-    }
-    match &destination {
-        Ok(host) => {
-            ui.small(crate::i18n::fmt(tl!("Send to {host}"), &[("host", host)]));
-        }
-        Err(error) => {
-            ui.label(error);
-        }
-    }
-    if needs_image {
-        ui.small(tl!("This page requires a vision model or an OCR text layer."));
-    } else {
-        Checkbox::new(Bind::bound(&mut chat.include_image)).label(tl!("Include page image")).show(ui);
-    }
-    let epoch = if app.reading_chat.service == Service::Compatible { app.reading_chat.connection_epoch } else { 0 };
-    let submit_key = question_field(ui, &mut chat.draft, id, app.reading_chat.service, epoch, &mut app.reading_chat.focus_requested);
-    let ready = layer.is_some() || image;
-    let may_send = ready && chat.pending.is_none() && !chat.draft.trim().is_empty() && configured && destination.is_ok();
-    if !ready {
-        ui.small(tl!("Loading page text…"));
-    }
-    let send = ui.add_enabled(may_send, egui::Button::new(tl!("Send"))).clicked() || (may_send && submit_key);
     if let Some(error) = &chat.error {
-        ui.label(error);
+        ui.add(egui::Label::new(error).wrap());
     }
-    if send {
-        let passage_start = selection.and_then(|_| {
-            let quads = view.selection_quads_on(&doc.info, page)?;
-            let first = quads.first()?;
-            Some([first[0] as f32, first[1] as f32])
-        });
-        let source = Source { image: needs_image || chat.include_image, passage_start, ..source };
-        let evidence = if selection.is_some() {
-            Evidence::Selection(view.selected_text().unwrap_or_default())
-        } else {
-            layer.cloned().map_or(Evidence::Image, Evidence::Page)
-        };
-        submit(app, ui.ctx(), id, source, evidence);
-    }
+    let jump = ui.push_id((id.0, app.reading_chat.service), |ui| chat.transcript(ui, generation)).inner;
     if let Some(source) = jump {
         let view = &mut app.views[index];
         if let (Some([x, y]), Some(doc)) = (source.passage_start, app.session.get(id)) {
@@ -404,6 +363,86 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     }
 }
 
+/// Input and Send live in the dock footer, independent of setting, reply and validation text heights.
+pub(crate) fn composer(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+    let Some((index, id)) = app.active_ids() else { return };
+    let Some(doc) = app.session.get(id) else { return };
+    if !doc.allows_copying() {
+        return;
+    }
+    let view = &app.views[index];
+    let page = view.current();
+    let Some(info) = doc.info.pages.get(page) else { return };
+    let selection = view.session.text.selection.filter(|s| s.pages() == (page..=page));
+    let layer = view.session.texts.get(&page);
+    let needs_image = layer.is_some_and(|text| text.glyphs.is_empty()) || view.session.text_failed.contains(&page);
+    let generation = doc.edit_generation();
+    let (destination, configured) = app.reading_chat.destination();
+    let service = app.reading_chat.service;
+    let chat = app.reading_chat.conversations.entry((id, service)).or_default();
+    let image = needs_image || chat.include_image;
+    let source = Source {
+        page,
+        label: info.label.clone(),
+        generation,
+        selection,
+        passage_start: None,
+        page_text: layer.is_some_and(|text| !text.is_empty()),
+        image,
+    };
+    let epoch = if service == Service::Compatible { app.reading_chat.connection_epoch } else { 0 };
+    let ready = layer.is_some() || image;
+    let send = ui
+        .vertical(|ui| {
+            egui::Frame::new()
+                .inner_margin(egui::Margin::symmetric(10, 6))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.separator();
+                    ui.horizontal_wrapped(|ui| {
+                        ui.small(source.label());
+                        if !needs_image {
+                            Checkbox::new(Bind::bound(&mut chat.include_image)).label(tl!("Include page image")).show(ui);
+                        }
+                    });
+                    if needs_image {
+                        ui.small(tl!("This page requires a vision model or an OCR text layer."));
+                    } else if selection.is_none() && layer.is_some_and(|p| p.truncated || p.glyphs.len() > MAX_PAGE_CHARS) {
+                        ui.small(tl!("Only part of the page text is available."));
+                    }
+                    let submit_key = question_field(ui, &mut chat.draft, id, service, epoch, &mut app.reading_chat.focus_requested);
+                    let may_send = ready && chat.pending.is_none() && !chat.draft.trim().is_empty() && configured && destination.is_ok();
+                    ui.horizontal(|ui| {
+                        let clicked = ui.add_enabled(may_send, egui::Button::new(tl!("Send"))).clicked();
+                        if !ready {
+                            ui.small(tl!("Loading page text…"));
+                        } else if let Ok(host) = &destination {
+                            let caption = crate::i18n::fmt(tl!("Send to {host}"), &[("host", host)]);
+                            ui.add(egui::Label::new(egui::RichText::new(&caption).small()).truncate()).on_hover_text(caption);
+                        }
+                        !ui.is_sizing_pass() && may_send && (clicked || submit_key)
+                    })
+                    .inner
+                })
+                .inner
+        })
+        .inner;
+    if send {
+        let passage_start = selection.and_then(|_| {
+            let quads = view.selection_quads_on(&doc.info, page)?;
+            let first = quads.first()?;
+            Some([first[0] as f32, first[1] as f32])
+        });
+        let source = Source { image: needs_image || chat.include_image, passage_start, ..source };
+        let evidence = if selection.is_some() {
+            Evidence::Selection(view.selected_text().unwrap_or_default())
+        } else {
+            layer.cloned().map_or(Evidence::Image, Evidence::Page)
+        };
+        submit(app, ui.ctx(), id, source, evidence);
+    }
+}
+
 /// The document shell routes a text field's Enter to the field through the framework's key owner.
 fn question_field(ui: &mut egui::Ui, draft: &mut String, doc: DocId, service: Service, epoch: u64, request_focus: &mut bool) -> bool {
     ui.label(tl!("Question"));
@@ -412,6 +451,7 @@ fn question_field(ui: &mut egui::Ui, draft: &mut String, doc: DocId, service: Se
         .sizing(Sizing::FillWidth)
         .placeholder(tl!("Ask about this page…"))
         .lines(2)
+        .max_lines(3)
         .limit(MAX_QUESTION_CHARS)
         .submits()
         .show(ui);

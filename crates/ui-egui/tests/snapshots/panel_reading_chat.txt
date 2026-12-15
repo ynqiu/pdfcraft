@@ -17,11 +17,12 @@ TabPanel "Reading assistant"
   Button "Fetch available models"
   Label = "Credentials stay in memory. Changing the URL or key starts a new conversation for this service."
   Label = "Ask about the current page, or select a passage to discuss it."
-  Label = "Page 1 · Page text"
-  Label = "Send to example.invalid"
-  Label "Include page image"
-  CheckBox "Include page image" [off]
-  Label = "Question"
-  MultilineTextInput "Question"
-  MultilineTextInput
-  Button "Send" [disabled]
+  Group "Actions"
+    Label = "Page 1 · Page text"
+    Label "Include page image"
+    CheckBox "Include page image" [off]
+    Label = "Question"
+    MultilineTextInput "Question"
+    MultilineTextInput
+    Button "Send" [disabled]
+    Label = "Send to example.invalid"

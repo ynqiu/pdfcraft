@@ -185,6 +185,9 @@ const PAGE_SHARE: f32 = 0.8;
 /// The Tools pane's default width: production's 272 points at every window width (the framework's Format text row keeps the
 /// size field readable in it).
 pub(crate) const TOOLS_WIDTH: f32 = 272.0;
+
+/// Room for the editable zoom value (e.g. 117.75%) and its unit in the navigation rail.
+const NAVIGATION_RAIL_WIDTH: f32 = 76.0;
 /// How far past the Tools pane the floating toolbar starts. Production's quick bar stood 14 points into a narrow margin
 /// and was 46 points wide, so its page-side edge was 60 points into the page area (which starts 3 points past the pane,
 /// after the splitter); the rail is 52 points wide, so it starts 10 points past the pane to end just inside that edge
@@ -198,7 +201,8 @@ pub fn default_workspace(rail_side: DockSide) -> Workspace<PanelId> {
     // The rail is one tool column wide: its column keeps the toolbar's grid, never the theme's column width.
     // The Tools pane opens at production's width (272 points, the old `TOOLS_WIDTH`), not the theme's column width.
     let (tools, toolbar) = (single(PanelId::Tools).with_width(TOOLS_WIDTH), single(PanelId::Toolbar).with_steps(1));
-    let side = Column::new(vec![Group::new(SIDE.to_vec(), 0)]).with_iconic(true);
+    let mut side = Column::new(vec![Group::new(SIDE.to_vec(), 0)]).with_iconic(true);
+    side.iconic_width = Some(NAVIGATION_RAIL_WIDTH);
     let (start, end) = if rail_edge(rail_side) == DockEdge::Start { (vec![side, tools], Vec::new()) } else { (vec![tools], vec![side]) };
     let page = Node::split(Axis::X, SplitSize::Ratio(PAGE_SHARE), Node::tabs(vec![PanelId::Document], 0), Node::dock(DockEdge::End, end));
     let root = Node::split(Axis::X, SplitSize::Ratio(START_SHARE), Node::dock(DockEdge::Start, start), page);
@@ -210,6 +214,13 @@ pub fn default_workspace(rail_side: DockSide) -> Workspace<PanelId> {
 /// Add registered panels introduced since this layout was saved, preserving the reader's arrangement.
 pub(crate) fn restore(workspace: &mut Workspace<PanelId>, rail: DockSide) {
     workspace.reconcile(|_| true, permissions, &default_workspace(rail));
+    // Earlier layouts used the theme's icon width. Only migrate a rail without an explicit width.
+    let anchor = dock_columns(workspace, rail_edge(rail))
+        .iter()
+        .find_map(|column| column.panels().find(|p| SIDE.contains(p)).copied().map(|panel| (panel, column.iconic_width)));
+    if let Some((panel, None)) = anchor {
+        let _ = workspace.apply(Action::resize_iconic(panel, Some(NAVIGATION_RAIL_WIDTH)), false, permissions);
+    }
 }
 
 /// The floating quick toolbar sits in the left margin of the page area, as production's does. The page area starts where
@@ -509,6 +520,10 @@ impl PanelSpecs<PanelId> for DockSpecs {
                     PanelId::Signatures => self.signed,
                     _ => None,
                 };
+                #[cfg(not(target_arch = "wasm32"))]
+                if *side == PanelId::ReadingChat {
+                    spec = spec.footer();
+                }
                 if let Some(count) = count {
                     spec = spec.count(count);
                 }
@@ -549,8 +564,11 @@ struct Panels<'a> {
 
 impl DockPanels<PanelId> for Panels<'_> {
     fn footer(&mut self, panel: &PanelId, ui: &mut Ui, _cx: &mut BodyCx<'_>) {
-        if *panel == PanelId::Tools {
-            super::tools::footer(self.app, ui);
+        match panel {
+            PanelId::Tools => super::tools::footer(self.app, ui),
+            #[cfg(not(target_arch = "wasm32"))]
+            PanelId::ReadingChat => crate::reading_chat::composer(self.app, ui),
+            _ => {}
         }
     }
 
@@ -1223,6 +1241,21 @@ mod tests {
             assert!(workspace.layout().validate().is_ok());
             assert_eq!(edge_of(&workspace, PanelId::Toolbar), None);
             assert!(workspace.layout().floating.iter().any(|window| window.contains(&PanelId::Toolbar)));
+        }
+    }
+
+    #[test]
+    fn saved_navigation_rails_gain_room_for_decimal_zoom_and_keep_explicit_widths() {
+        for side in [DockSide::Start, DockSide::End] {
+            let mut workspace = default_workspace(side);
+            let panel = PanelId::Comments;
+            let width = |w: &Workspace<_>| dock_columns(w, rail_edge(side)).iter().find(|c| c.panels().any(|p| *p == panel)).unwrap().iconic_width;
+            assert_eq!(width(&workspace), Some(NAVIGATION_RAIL_WIDTH));
+            for saved in [None, Some(96.0)] {
+                workspace.apply(Action::resize_iconic(panel, saved), false, permissions).unwrap();
+                restore(&mut workspace, side);
+                assert_eq!(width(&workspace), saved.or(Some(NAVIGATION_RAIL_WIDTH)));
+            }
         }
     }
 

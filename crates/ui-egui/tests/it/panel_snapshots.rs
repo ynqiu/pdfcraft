@@ -348,3 +348,111 @@ fn reading_assistant_paste_from_a_menu_and_a_keyboard_stays_in_the_focused_input
         assert_eq!(h.state().session.get(id).unwrap().edit_generation(), generation);
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+mod reading_layout {
+    use super::*;
+    use craft::behavior::dock::{Action, Permissions};
+    use pdfcraft_ui_egui::i18n::{Lang, tr};
+    use pdfcraft_ui_egui::side_panels::PanelId;
+    use std::sync::Arc;
+
+    fn composer(h: &Harness<'static, PdfCraftApp>, lang: Lang) -> egui::Rect {
+        let panel = panel(h, tr(lang, "Reading assistant")).rect();
+        let visible = panel.intersect(h.ctx.viewport_rect());
+        let question = h.get_by_role_and_label(Role::MultilineTextInput, tr(lang, "Question")).rect();
+        let send = h.get_by_role_and_label(Role::Button, tr(lang, "Send"));
+        for (name, rect) in [("Question", question), ("Send", send.rect())] {
+            assert!(rect.is_positive() && visible.contains_rect(rect), "{name} at {rect:?} must fit in the visible dock {visible:?}");
+        }
+        assert!(!send.accesskit_node().is_disabled(), "the configured model and nonempty question enable Send");
+        assert!(!question.intersects(send.rect()), "the send button overlaps the input");
+        question
+    }
+
+    fn check_layout(code: &'static str) {
+        let lang = Lang::from_code(code).expect("the tested catalog is present");
+        let large = egui::vec2(1562.0, 1022.0);
+        let mut h = Harness::builder().with_size(large).with_os(egui::os::OperatingSystem::Mac).build_eframe(move |cc| {
+            support::install_runtime(&cc.egui_ctx);
+            craft::ui::testing::windows::set_os(&cc.egui_ctx, craft::host::target::Os::Mac);
+            let mut app = support::inline_app();
+            app.set_option(&cc.egui_ctx, "language", code).unwrap();
+            app.open_bytes(&cc.egui_ctx, "test.pdf", None, fixture()).unwrap();
+            app.set_option(&cc.egui_ctx, "panel", "reading_chat").unwrap();
+            app
+        });
+        h.run_steps(6);
+        h.get_by_role_and_label(Role::Button, tr(lang, "OpenAI-compatible")).click();
+        h.run_steps(3);
+        let address = format!("https://{}example.invalid/v1", "very-long-provider-subdomain.".repeat(6));
+        let model = format!("example/{}", "very-long-deployment-name-".repeat(8));
+        let draft = "请解释本页论证并标出证据。 Compare the alternatives on this page.\n".repeat(16);
+        for (role, name, text) in
+            [(Role::TextInput, "Base URL", &address), (Role::TextInput, "Model ID", &model), (Role::MultilineTextInput, "Question", &draft)]
+        {
+            h.get_by_role_and_label(role, tr(lang, name)).click();
+            h.run_steps(2);
+            h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+            h.run_steps(2);
+            h.event(egui::Event::Paste(text.clone()));
+            h.run_steps(3);
+            assert_eq!(h.get_by_role_and_label(role, tr(lang, name)).value().as_ref(), Some(text));
+        }
+        assert!(
+            support::step_until(&mut h, |h| {
+                h.query_by_role_and_label(Role::Button, tr(lang, "Send")).is_some_and(|n| !n.accesskit_node().is_disabled())
+            }),
+            "page text is ready to send"
+        );
+        composer(&h, lang);
+
+        // Resize the window and then its right column just as a user can with the dock divider.
+        h.set_size(egui::vec2(1024.0, 650.0));
+        h.run_steps(6);
+        composer(&h, lang);
+        Arc::make_mut(&mut h.state_mut().dock).apply(Action::resize_column(PanelId::ReadingChat, 238.0), false, |_| Permissions::ALL).unwrap();
+        h.run_steps(6);
+        let dock = panel(&h, tr(lang, "Reading assistant")).rect();
+        assert!(dock.width() <= 245.0, "the narrow-column test needs its requested dock width, got {dock:?}");
+        composer(&h, lang);
+
+        // At a smaller height the settings extend beyond their own viewport. Scroll through
+        // them with the pointer over the controls and leave the composer available the whole time.
+        h.set_size(egui::vec2(900.0, 500.0));
+        h.run_steps(6);
+        let question = composer(&h, lang);
+        let url = tr(lang, "Base URL");
+        let url_before = h.get_by_role_and_label(Role::TextInput, url).rect();
+        let service_button = h.get_by_role_and_label(Role::Button, tr(lang, "Local Ollama")).rect();
+        h.hover_at(service_button.center());
+        h.run_steps(1);
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -500.0),
+            modifiers: egui::Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+        });
+        h.run_steps(30);
+        let url_after = h.query_by_role_and_label(Role::TextInput, url).map(|n| n.rect());
+        assert!(url_after.is_none_or(|r| r.top() < url_before.top() - 5.0), "settings must scroll: {url_before:?} to {url_after:?}");
+        let fetch = h.get_by_role_and_label(Role::Button, tr(lang, "Fetch available models")).rect();
+        let dock = panel(&h, tr(lang, "Reading assistant")).rect();
+        assert!(dock.contains_rect(fetch) && fetch.bottom() <= question.top(), "the model-fetch button is reachable above the composer: {fetch:?}");
+        assert_eq!(composer(&h, lang), question, "scrolling the settings cannot move the composer");
+        assert_eq!(h.get_by_role_and_label(Role::MultilineTextInput, tr(lang, "Question")).value().as_ref(), Some(&draft));
+    }
+
+    #[test]
+    fn reading_assistant_composer_remains_visible_with_open_settings() {
+        check_layout("en");
+    }
+
+    #[test]
+    fn reading_assistant_composer_remains_visible_in_simplified_chinese() {
+        if Lang::from_code("zh-hans").is_some() {
+            check_layout("zh-hans");
+        }
+    }
+}
