@@ -1605,36 +1605,6 @@ fn dock(h: &mut Harness<'static, PdfCraftApp>, c: &ControlClient) -> Value {
     ok(h, c, "ui.panel", json!({"panel": "side"}))["side_panels"].clone()
 }
 
-/// Page controls and the assistant remain reachable when the reading canvas uses a top toolbar.
-#[cfg(target_os = "macos")]
-#[test]
-fn the_top_toolbar_opens_and_closes_the_assistant_at_wide_and_narrow_widths() {
-    use egui::accesskit::Role;
-    // The native Mac app installs the document header at launch; embedded hosts own their layout.
-    let (mut h, c) = harness_on(PdfCraftApp::new(&egui::Context::default()), 2, 1180.0, 1.0);
-    h.state_mut().views[0].interface.hidden.menubar = true;
-    ok(&mut h, &c, "ui.panel", json!({"panel":"tools", "open":false}));
-    for width in [1180.0, 480.0] {
-        h.set_size(egui::vec2(width, 800.0));
-        h.run_steps(6);
-        let canvas = h.get_by_role_and_label(Role::Canvas, "Pages").rect();
-        let assistant = h.get_by_role_and_label(Role::Button, "Reading assistant");
-        let button = assistant.rect();
-        let zoom = h.get_by_role_and_label(Role::SpinButton, "Zoom").rect();
-        let page = h.get_by_role_and_label(Role::TextInput, "Current page").rect();
-        for control in [page, zoom, button] {
-            assert!(control.bottom() <= canvas.top() && control.left() >= 0.0 && control.right() <= width);
-        }
-        assert!(h.query_by_role_and_label(Role::Button, "Page thumbnails").is_none());
-        assistant.click();
-        h.run_steps(4);
-        assert_eq!(dock(&mut h, &c)["side_panel"], "ReadingChat");
-        h.get_by_role_and_label(Role::Button, "Reading assistant").click();
-        h.run_steps(4);
-        assert_eq!(dock(&mut h, &c)["side_open"], false);
-    }
-}
-
 /// Dropping the toolbar on the page's top or bottom edge reserves its controls and grip.
 #[test]
 fn a_horizontal_toolbar_fits_its_controls_above_or_below_the_page() {

@@ -1537,6 +1537,40 @@ mod tests {
         h.state().dock.layout().floating.iter().find(|window| window.contains(&PanelId::Toolbar)).map_or(f32::NAN, |window| window.rect.min.x)
     }
 
+    /// Page controls and the assistant remain reachable when the reading canvas uses a top toolbar.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_top_toolbar_opens_and_closes_the_assistant_at_wide_and_narrow_widths() {
+        use egui::accesskit::Role;
+        let mut h = harness(|app| {
+            app.desktop_toolbar_layout = true;
+            command(app, true, &json!({})).unwrap();
+            let bytes = app.session.create_blank(300.0, 400.0, 2).unwrap();
+            app.open_bytes(&egui::Context::default(), "blank.pdf", None, bytes.as_ref().clone()).unwrap();
+            app.views[0].interface.hidden.menubar = true;
+            app.set_left_open(false);
+        });
+        for width in [1180.0, 480.0] {
+            h.set_size(egui::vec2(width, 800.0));
+            h.run_steps(6);
+            let canvas = h.get_by_role_and_label(Role::Canvas, "Pages").rect();
+            let assistant = h.get_by_role_and_label(Role::Button, "Reading assistant");
+            let button = assistant.rect();
+            let zoom = h.get_by_role_and_label(Role::SpinButton, "Zoom").rect();
+            let page = h.get_by_role_and_label(Role::TextInput, "Current page").rect();
+            for control in [page, zoom, button] {
+                assert!(control.bottom() <= canvas.top() && control.left() >= 0.0 && control.right() <= width);
+            }
+            assert!(h.query_by_role_and_label(Role::Button, "Page thumbnails").is_none());
+            assistant.click();
+            h.run_steps(4);
+            assert_eq!(state(h.state())["side_panel"], "ReadingChat");
+            h.get_by_role_and_label(Role::Button, "Reading assistant").click();
+            h.run_steps(4);
+            assert_eq!(state(h.state())["side_open"], false);
+        }
+    }
+
     #[test]
     fn page_toolbar_centers_one_compact_row_above_the_document() {
         let mut h = harness(|app| {
