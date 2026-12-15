@@ -357,6 +357,65 @@ fn reading_assistant_paste_from_a_menu_and_a_keyboard_stays_in_the_focused_input
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn reading_assistant_ime_caret_follows_the_marked_text_on_screen() {
+    use egui::{Event, ImeEvent, Pos2, Shape};
+
+    fn caret(h: &Harness<'_, PdfCraftApp>) -> Pos2 {
+        let ime = h.output().platform_output.ime.as_ref().expect("the question owns the IME");
+        let rect = ime.cursor_rect;
+        fn paints_caret(shape: &Shape, caret: Pos2) -> bool {
+            match shape {
+                Shape::Vec(parts) => parts.iter().any(|part| paints_caret(part, caret)),
+                Shape::LineSegment { points: [a, b], stroke } => {
+                    (a.x - b.x).abs() < 1.0 && (a.x - caret.x).abs() <= 1.0 && (a.y.min(b.y)..=a.y.max(b.y)).contains(&caret.y) && !stroke.is_empty()
+                }
+                Shape::Rect(r) => r.rect.width() <= 3.0 && r.rect.expand(1.0).contains(caret) && r.fill != egui::Color32::TRANSPARENT,
+                _ => false,
+            }
+        }
+        assert!(
+            h.output().shapes.iter().any(|s| s.clip_rect.contains(rect.center()) && paints_caret(&s.shape, rect.center())),
+            "the visible caret and the candidate window anchor agree"
+        );
+        rect.center()
+    }
+
+    for (marked, wraps) in [("shuru", false), ("输入法正在组合中文输入法正在组合中文输入法正在组合中文", true)] {
+        let mut h = harness("reading_chat");
+        h.get_by_role_and_label(Role::MultilineTextInput, "Question").click();
+        h.run_steps(2);
+        h.event(Event::Text("已输入的中文".into()));
+        h.run_steps(1);
+        let initial = caret(&h);
+        let length = marked.chars().count();
+        let middle = 2;
+        let mut preedit = |index| {
+            h.event(Event::Ime(ImeEvent::Preedit { text: marked.into(), active_range_chars: Some(index..index) }));
+            h.run_steps(1);
+            caret(&h)
+        };
+        let end = preedit(length);
+        let inside = preedit(middle);
+        h.event(Event::Ime(ImeEvent::Commit(marked.into())));
+        h.run_steps(1);
+        let committed = caret(&h);
+        assert_eq!(h.get_by_role_and_label(Role::MultilineTextInput, "Question").value().as_deref(), Some(format!("已输入的中文{marked}").as_str()));
+        assert_eq!(committed.y > initial.y + 1.0, wraps, "the fixture exercises the intended line");
+        assert!(end.distance(committed) <= 1.0, "preedit should end on the same glyph as its commit: {end:?} vs {committed:?}");
+        for _ in middle..length {
+            h.key_press(egui::Key::ArrowLeft);
+            h.run_steps(1);
+        }
+        let committed_inside = caret(&h);
+        assert!(
+            inside.distance(committed_inside) <= 1.0,
+            "the active character range places the caret inside the preedit: {inside:?} vs {committed_inside:?}"
+        );
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 mod reading_layout {
     use super::*;
     use craft::behavior::dock::{Action, Permissions};

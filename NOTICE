@@ -9,6 +9,8 @@ docs/brand/LICENSE-brand.txt.
 
 Third-party material
 
+Craft UI contract, Copyright (c) 2026 ArtCraft Team and craft-libs contributors, is licensed under MIT or Apache-2.0. Its original notice and licenses are in vendor/craft-ui-contract. The runtime includes Inter under OFL-1.1 and the Carbon, Lucide, Phosphor and Tabler icon sets. Their licenses and authors are listed in vendor/craft-ui-contract/icons/ATTRIBUTION.md and fonts/inter/OFL.txt under that same crate.
+
 - edit-session 0.1.0-alpha.2, Copyright (c) 2026 PerchAnton. See vendor/edit-session/LICENSE-MIT and vendor/edit-session/LICENSE-APACHE.
 
 This product bundles third-party material under its own licenses, listed below. The per-file
