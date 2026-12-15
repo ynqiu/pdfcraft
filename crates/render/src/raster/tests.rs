@@ -8566,6 +8566,37 @@ fn screen_text_weight_is_limited_to_filled_page_glyphs() {
     assert_eq!(render(&normal, text).text.unwrap(), render(&screen, text).text.unwrap());
 }
 
+#[test]
+fn black_text_gets_more_reading_weight_than_grey_only_at_smaller_sizes() {
+    let pdf = Arc::new(
+        pdfcraft_testkit::Pdf::new()
+            .obj("<< /Type /Catalog /Pages 2 0 R >>")
+            .obj("<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+            .obj("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 120 60] /Contents 4 0 R /Resources << /Font << /F 5 0 R >> >> >>")
+            .stream("", b"BT /F 12 Tf 5 42 Td (Fine print) Tj 0 -30 Td 0.5 g (Fine print) Tj ET")
+            .obj("<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>")
+            .build(),
+    );
+    let render = |weight, scale| {
+        let config = RenderConfig { screen_text_weight: weight, ..Default::default() };
+        let image = PageRenderer::new(pdf.clone(), config).render(RenderRequest { scale, ..Default::default() });
+        assert!(image.error.is_none(), "{:?}", image.error);
+        let ink = |pixels: &[u8]| pixels.chunks_exact(4).map(|px| f64::from(255 - px[0])).sum::<f64>();
+        let (black, grey) = image.rgba.split_at(image.rgba.len() / 2);
+        [ink(black), ink(grey)]
+    };
+    let gain = |scale| {
+        let original = render(false, scale);
+        let screen = render(true, scale);
+        [screen[0] / original[0], screen[1] / original[1]]
+    };
+    let reading = gain(3.0);
+    let magnified = gain(10.0);
+    assert!(reading[0] > reading[1] + 0.03, "{reading:?}");
+    assert!((magnified[0] - magnified[1]).abs() < 0.01, "{magnified:?}");
+    assert!(reading[0] > magnified[0] + 0.03);
+}
+
 /// White-on-black: the page clears black, the black filled rectangle maps to the text colour,
 /// and the image's pixels are byte-identical to the plain render — photos never pass through
 /// the mapping, not even its white quadrant, which would map to black if they did.

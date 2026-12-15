@@ -862,7 +862,7 @@ pub(crate) struct Renderer {
     /// PdfCraft patch (30): coloured tiling cells drawn during this render (see [`TilingCells`]).
     /// Like `soft_mask_cache` it belongs to one renderer, so to one `preview` setting.
     tiling_cells: TilingCells,
-    pub(crate) outline_cache: Rc<std::cell::RefCell<HashMap<(u128, bool), Rc<BezPath>>>>,
+    pub(crate) outline_cache: Rc<std::cell::RefCell<HashMap<(u128, u8), Rc<BezPath>>>>,
     screen_text_weight: bool,
     pub(crate) cur_mask: Option<Mask>,
     pub(crate) in_type3_glyph: bool,
@@ -2189,12 +2189,13 @@ impl Renderer {
     ) {
         match glyph {
             Glyph::Outline(o) => {
-                let use_screen_weight = self.screen_text_weight && !self.in_annotations && matches!(paint, Paint::Color(_));
-                let base_outline = self.cached_outline(o, use_screen_weight);
+                let outline_to_device = transform * glyph_transform;
+                let radius = self.screen_outline_radius(paint, outline_to_device);
+                let base_outline = self.cached_outline(o, radius);
 
                 self.fill_path(
                     base_outline.as_ref(),
-                    transform * glyph_transform,
+                    outline_to_device,
                     paint,
                     FillRule::NonZero,
                     // PdfCraft patch: glyph outlines are text for the reading-colours mapping.
@@ -2222,7 +2223,7 @@ impl Renderer {
     ) {
         match glyph {
             Glyph::Outline(o) => {
-                let base_outline = self.cached_outline(o, false);
+                let base_outline = self.cached_outline(o, 0);
 
                 self.stroke_path(
                     &(glyph_transform * base_outline.as_ref().clone()),
@@ -2238,19 +2239,36 @@ impl Renderer {
         }
     }
 
-    fn cached_outline(&self, glyph: &hayro_interpret::font::OutlineGlyph, screen_weight: bool) -> Rc<BezPath> {
-        let id = (glyph.identifier().cache_key(), screen_weight);
+    // Radius in thousandths of an em. At reading sizes, fill thin black strokes
+    // by at most 0.7% of the em per edge. On magnification, target 0.35 device
+    // pixels per edge until the existing 0.4% large-text weight is reached.
+    // Quantization bounds cached versions of a glyph across repeated zooms.
+    fn screen_outline_radius(&self, paint: &Paint<'_>, outline_to_device: Affine) -> u8 {
+        let Paint::Color(color) = paint else { return 0 };
+        if !self.screen_text_weight || self.in_annotations {
+            return 0;
+        }
+        if color.to_rgba().to_rgba8() != [0, 0, 0, 255] {
+            return 4; // Keep the existing rendering of coloured and grey text.
+        }
+        let [a, b, c, d, _, _] = outline_to_device.as_coeffs();
+        let pixels_per_unit = a.hypot(b).max(c.hypot(d));
+        (0.35 / pixels_per_unit).clamp(4.0, 7.0).round() as u8
+    }
+
+    fn cached_outline(&self, glyph: &hayro_interpret::font::OutlineGlyph, radius: u8) -> Rc<BezPath> {
+        let id = (glyph.identifier().cache_key(), radius);
 
         if let Some(path) = self.outline_cache.borrow().get(&id) {
             return path.clone();
         }
 
         let mut path = glyph.outline();
-        // PdfCraft patch: outlines are normalized to 1000 units/em. Four units on
-        // each edge add 0.096 pt to a 12 pt stem without changing the glyph advance.
-        // Bound the extra work for unusually complex or malformed font programs.
-        if screen_weight && path.elements().len() <= 2048 && path.is_finite() {
-            let expanded = kurbo::expand_path(&path, kurbo::Diagonal2::new(4.0, 4.0), kurbo::Join::Round, 1.0, 0.5);
+        // Expand the cached outline without moving the glyph advance. Bound the
+        // extra work for unusually complex or malformed font programs.
+        if radius > 0 && path.elements().len() <= 2048 && path.is_finite() {
+            let amount = f64::from(radius);
+            let expanded = kurbo::expand_path(&path, kurbo::Diagonal2::new(amount, amount), kurbo::Join::Round, 1.0, 0.5);
             if expanded.is_finite() && !expanded.is_empty() {
                 path = expanded;
             }
