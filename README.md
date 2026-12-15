@@ -16,6 +16,8 @@
 
 ## Mac 阅读与 AI 对话
 
+Apple 芯片（M 系列）的 Mac 可以直接[下载 PdfCraft AI 安装包](https://github.com/ynqiu/pdfcraft/raw/refs/heads/codex/downloads-macos/PdfCraft-AI-macOS-arm64.dmg)。打开 DMG，将 **PdfCraft AI** 拖入「应用程序」即可安装。[安装说明与校验文件](https://github.com/ynqiu/pdfcraft/tree/codex/downloads-macos)
+
 这个分支基于 [storytold/pdfcraft](https://github.com/storytold/pdfcraft)，沿用它的 PDF 阅读、编辑和保存功能。打开 PDF 后，按 **⌥⌘I** 打开右侧阅读助手。直接提问使用当前页，先选中本页的一段文字再提问则使用选区。按 **Return** 发送，**Shift+Return** 换行。回答下方的页码可以带你回到提问的位置。
 
 点提问框右下角、发送按钮旁的模型名，可以在「Ollama」「OpenAI 兼容服务」和「本机助手」三组之间切换。草稿和已粘贴的截图随选择带到新模型。更改服务地址、密钥或手填模型 ID，请点「模型设置」。
