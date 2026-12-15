@@ -29,6 +29,9 @@ const TOOL_EDIT_TEXT: &str = "edit.edit_text";
 const SLOT_SELECT: SlotId = 0;
 const SLOT_HAND: SlotId = 1;
 const SLOT_CROP: SlotId = 2;
+const SLOT_PAGE_ANNOTATION: SlotId = 3;
+const PAGE_ANNOTATIONS: [comments::CommentTool; 3] =
+    [comments::CommentTool::TextBox, comments::CommentTool::Highlight, comments::CommentTool::Underline];
 /// The first comment group's slot; group `g` is `SLOT_COMMENT + g`.
 const SLOT_COMMENT: SlotId = 10;
 const SLOT_EDIT_TEXT: SlotId = 20;
@@ -132,14 +135,21 @@ fn last_used(app: &PdfCraftApp) -> LastUsed<String> {
 
 /// The built-in slots, then one slot for each of `user` commands.
 fn slots_with(app: &PdfCraftApp, user: &[String]) -> Vec<ToolSlot<String>> {
-    let mut slots = vec![
-        ToolSlot::new(SLOT_SELECT, vec![rail_tool(TOOL_SELECT)]),
-        ToolSlot::new(SLOT_HAND, vec![rail_tool(TOOL_HAND)]),
-        ToolSlot::ending_group(SLOT_CROP, vec![rail_tool(TOOL_CROP)]),
-    ];
+    let mut slots = vec![ToolSlot::new(SLOT_SELECT, vec![rail_tool(TOOL_SELECT)]), ToolSlot::new(SLOT_HAND, vec![rail_tool(TOOL_HAND)])];
+    let page_toolbar = crate::side_panels::top_editing_layout(app);
+    if page_toolbar {
+        for (i, tool) in PAGE_ANNOTATIONS.iter().enumerate() {
+            let id = tool.command();
+            // A reader who pinned this command already has a single-click button in their chosen position.
+            if !user.iter().any(|pinned| pinned == id) {
+                slots.push(ToolSlot::new(SLOT_PAGE_ANNOTATION + i as SlotId, vec![rail_tool(id)]));
+            }
+        }
+    }
+    slots.push(ToolSlot::ending_group(SLOT_CROP, vec![rail_tool(TOOL_CROP)]));
     let groups = comments::GROUPS.len();
     for (g, tools) in comments::GROUPS.iter().enumerate() {
-        let tools = tools.iter().map(|tool| rail_tool(tool.command())).collect();
+        let tools = tools.iter().filter(|tool| !page_toolbar || !PAGE_ANNOTATIONS.contains(tool)).map(|tool| rail_tool(tool.command())).collect();
         let id = SLOT_COMMENT + g as SlotId;
         slots.push(if g + 1 == groups { ToolSlot::ending_group(id, tools) } else { ToolSlot::new(id, tools) });
     }
@@ -587,6 +597,27 @@ fn comment_controls(ui: &mut egui::Ui, app: &mut PdfCraftApp, tool: comments::Co
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A saved shortcut keeps its position when its command becomes a standard page toolbar button.
+    #[test]
+    fn restored_page_toolbar_keeps_pinned_markup_once_and_all_other_comment_tools_available() {
+        let mut old = PdfCraftApp::for_unit_tests();
+        old.hotbar.set_tools("edit.undo,comment.underline").unwrap();
+        let mut app = PdfCraftApp::for_unit_tests();
+        app.desktop_toolbar_layout = true;
+        app.apply_settings(&old.settings_snapshot());
+        let slots = slots(&app);
+        for tool in comments::ALL {
+            let available: Vec<_> = slots.iter().filter(|slot| slot.tools.iter().any(|item| item.id == tool.command())).collect();
+            assert_eq!(available.len(), 1, "one place for {} on the page toolbar", tool.command());
+            if PAGE_ANNOTATIONS.contains(&tool) {
+                assert_eq!(available[0].tools.len(), 1, "{} takes one click", tool.command());
+            }
+        }
+        let position = |id| slots.iter().position(|slot| slot.tools.iter().any(|tool| tool.id == id)).unwrap();
+        assert!(position("edit.undo") < position("comment.underline"), "the saved buttons keep their order");
+        assert_eq!(app.hotbar.tools, old.hotbar.tools);
+    }
 
     /// An old `hotbar` object keeps its tools and the side it was docked to, drops what the dock workspace owns now
     /// (position, size, full-side, placement), and a side the dock has no name for docks nowhere.
