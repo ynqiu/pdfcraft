@@ -1,6 +1,7 @@
 //! The document's pages as pictures: what the page view, the Pages panel, Organize and the print preview ask the
 //! framework's texture contract for. Revisions say when a picture is out of date; render jobs own what they read.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -131,6 +132,8 @@ pub struct DocPages<'a> {
     bytes: Arc<Vec<u8>>,
     config: RenderConfig,
     rotation: u16,
+    /// Device pixels per PDF point for a reading canvas. Other pictures use their requested thumbnail size.
+    canvas_scale: Cell<Option<f32>>,
     revisions: Option<&'a PageRevisions>,
     reports: Option<RenderReports>,
 }
@@ -146,6 +149,7 @@ impl<'a> DocPages<'a> {
             bytes: document.map(|d| d.display.clone()).unwrap_or_default(),
             config: session.render_config(doc).unwrap_or_default(),
             rotation: 0,
+            canvas_scale: Cell::new(None),
             revisions: None,
             reports: None,
         }
@@ -156,6 +160,11 @@ impl<'a> DocPages<'a> {
     pub fn rotated(mut self, degrees: u16) -> Self {
         self.rotation = degrees % 360;
         self
+    }
+
+    /// Sets the scale at which pages are placed in this pass, before the view requests its pictures.
+    pub(super) fn set_canvas_scale(&self, scale: f32) {
+        self.canvas_scale.set((scale.is_finite() && scale > 0.0).then_some(scale));
     }
 
     /// Versions the pictures by `revisions`.
@@ -175,7 +184,26 @@ impl<'a> DocPages<'a> {
     fn revision_of(&self, page: usize, request: &ThumbRequest, print: Option<bool>) -> Revision {
         let generation = self.revisions.map_or((self.generation, 0), |r| r.of(page));
         let region = request.region.map(|r| [r.min.x.to_bits(), r.min.y.to_bits(), r.max.x.to_bits(), r.max.y.to_bits()]);
-        Revision::of(&(self.id, generation, request.side, region, self.rotation, print))
+        let scale = self.native_raster(page, request).map(|(scale, _)| scale.to_bits());
+        Revision::of(&(self.id, generation, request.side, region, scale, self.rotation, print))
+    }
+
+    /// The reader's picture and its placement share a device-pixel grid. Thumbnail requests round
+    /// their longest side up to a cache bucket, which otherwise filters antialiased text a second
+    /// time. Region fractions are measured against the rounded size of the page on that grid.
+    fn native_raster(&self, page: usize, request: &ThumbRequest) -> Option<(f32, Tile)> {
+        let scale = self.canvas_scale.get()?;
+        let info = self.info?.pages.get(page)?;
+        let grid = [info.width, info.height].map(|pt| (pt * scale).round().max(1.0));
+        let region = request.region.map(|r| unturned(r, self.rotation)).unwrap_or(Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)));
+        let x0 = (region.min.x * grid[0]).round() as u32;
+        let y0 = (region.min.y * grid[1]).round() as u32;
+        let x1 = (region.max.x * grid[0]).round() as u32;
+        let y1 = (region.max.y * grid[1]).round() as u32;
+        let (w, h) = (x1.saturating_sub(x0).max(1), y1.saturating_sub(y0).max(1));
+        // The view may request a reduced whole-page backdrop or a reduced detail on a small GPU.
+        // Keep that render at its requested resolution.
+        (w.max(h) <= request.side && (0.01..=400.0).contains(&scale)).then_some((scale, Tile { x: x0, y: y0, w, h }))
     }
 
     /// The job making `page` at `request`; `print` is `Some(grayscale)` for a print preview.
@@ -198,11 +226,12 @@ impl<'a> DocPages<'a> {
             w: (part.0 * f64::from(scale)).ceil().max(1.0) as u32,
             h: (part.1 * f64::from(scale)).ceil().max(1.0) as u32,
         });
+        let (scale, tile) = self.native_raster(page, request).map_or((scale, tile), |(scale, tile)| (scale, Some(tile)));
         let (bytes, rotation) = (self.bytes.clone(), self.rotation);
         // Installed faces draw on screen only: a print preview must match the printout.
         let config = if print.is_some() { self.config.clone() } else { self.config.clone().on_screen() };
         let tag = if print.is_some() { PRINT_TAG } else { 0 };
-        let whole_page = tile.is_none();
+        let whole_page = request.region.is_none();
         ThumbRender::Later(Box::new(move |cancel| {
             if cancel.is_cancelled() {
                 return Err(LoadFailure::Missing);
@@ -310,6 +339,31 @@ fn turned(image: ColorImage, rotation: u16) -> ColorImage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reader_pictures_follow_the_pixel_grid_through_nearby_zooms_and_rotated_detail() {
+        let mut session = Session::new();
+        let bytes = session.create_blank(100.0, 150.0, 1).expect("a page");
+        let doc = session.open_new("test.pdf", bytes).expect("opens");
+        let source = DocPages::new(&session, doc).rotated(90);
+        let request = ThumbRequest::for_cell(150.0 * 2.31, 1.0);
+        let rendered = |request: &ThumbRequest| {
+            let ThumbRender::Later(job) = source.render(&0usize, request) else { panic!("expected a page job") };
+            let LoadedPicture::Image(image) = job(&craft::host::queue::Cancel::new()).expect("renders") else { panic!("expected a raster") };
+            image.size
+        };
+        source.set_canvas_scale(2.3);
+        let first = source.revision(&0usize, &request);
+        let first_size = rendered(&request);
+        source.set_canvas_scale(2.31);
+        assert_ne!(first, source.revision(&0usize, &request), "a new zoom in the same thumbnail bucket needs new samples");
+        let second_size = rendered(&request);
+        assert!(second_size[0] > first_size[0] && second_size[1] > first_size[1]);
+        let (w, h) = (second_size[0] as f32, second_size[1] as f32);
+        let detail = egui::Rect::from_min_max(egui::pos2(13.0 / w, 29.0 / h), egui::pos2(114.0 / w, 96.0 / h));
+        let part = ThumbRequest::for_cell(101.0, 1.0).region(detail);
+        assert_eq!(rendered(&part), [101, 67], "the rotated detail fills exactly the selected device pixels");
+    }
 
     /// #4340: every warning a page's whole-page render reports is kept once per page, and a
     /// page's reports go together when its content changes.

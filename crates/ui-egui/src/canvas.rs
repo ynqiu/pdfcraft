@@ -1943,7 +1943,20 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
                 // Production's Go To: the page gap above the page's top.
                 .go_to_place(GoToPlace::GapAbove)
                 .fill_screen(fill_screen)
-                .show_at_with(ui, rect, &mut callbacks, page_before, page_body)
+                .show_at_with(
+                    ui,
+                    rect,
+                    &mut callbacks,
+                    |ui, body, callbacks| {
+                        if cfg!(target_os = "macos")
+                            && let Some(page) = body.pages.first()
+                        {
+                            source.set_canvas_scale(page.scale as f32 * ui.ctx().pixels_per_point());
+                        }
+                        page_before(ui, body, callbacks)
+                    },
+                    page_body,
+                )
         })
         .inner;
     // A primary click on the unclaimed pasteboard gives the reader its keyboard back. In
