@@ -6,9 +6,9 @@ use craft::behavior::{DisplayOrder, IconId, ItemSource, Proposal, SelectionChang
 use craft::keymap::CommandRef;
 use craft::ui::bars::{Bar, BarKind};
 use craft::ui::buttons::{CommandSearch, IconButton};
-use craft::ui::contract::{Bind, CollectionEvent, Pad, Props as _, Show as _, ShowCollection as _, ShowContainer as _};
+use craft::ui::contract::{Bind, CollectionEvent, Pad, PopupKind, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Trigger};
 use craft::ui::layout_components::Row;
-use craft::ui::menu::HelpEntry;
+use craft::ui::menu::{HelpEntry, Menu, MenuItem};
 use craft::ui::patterns::panels::CommandPalette;
 use craft::ui::runtime::env::Env;
 use craft::ui::tabs::{Tab, TabKind, TabStrip};
@@ -62,18 +62,36 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         let env = Env::of(ui);
         let mode_width: f32 = MODES.iter().map(|(_, label)| mode_tab(label).measure_in(ui, Proposal::Ideal).x).sum();
         let button_width = IconButton::command(IconId::new("save"), "file.save").measure_in(ui, Proposal::Ideal).x;
-        let group_spacing = 2.0 * env.tokens.space.pad.control + env.tokens.space.gap.stack + 3.0 * env.tokens.space.gap.row;
-        let compact_search = ui.available_width() < mode_width + search().measure_in(ui, Proposal::Ideal).x + 3.0 * button_width + group_spacing;
-        // Below room for the current mode, the search icon and the three document buttons, the buttons give way
-        // (their commands stay in the menus and on their shortcuts) so the search never lands on the strip.
-        let document_buttons = ui.available_width() >= 200.0;
+        let header = crate::side_panels::top_editing_layout(app) && !hidden.window_ui && app.active_ids().is_some();
+        let fields = header && !app.rail_controls_top;
+        let gap = env.tokens.space.gap.row;
+        let frame = 2.0 * env.tokens.space.pad.control + env.tokens.space.gap.stack;
+        let mut required = frame + mode_width + button_width; // mode strip and compact search
+        if header {
+            required += 2.0 * (button_width + gap); // assistant and side panels
+        }
+        if fields {
+            required += super::view_rail::header_field_width(ui) + 2.0 * gap;
+        }
+        let width = ui.available_width();
+        let compact_modes = header && width < required;
+        let document_buttons = if header { width >= required + 3.0 * (button_width + gap) } else { width >= 200.0 };
+        let trailing_docs = if document_buttons { 3.0 * (button_width + gap) } else { 0.0 };
+        let compact_search = width < required - button_width + search().measure_in(ui, Proposal::Ideal).x + trailing_docs;
         // A tab shows its tools panel. With the panel closed, no tab is selected, so the
         // framework can select the same workspace again by pointer, keyboard, or accessibility.
         let shown = MODES.iter().position(|(mode, _)| app.left_open() && *mode == app.mode);
+        let mut chosen = None;
         Bar::new(tl!("Modes"), BarKind::Tool)
             .trailing(|ui, _| {
                 if hidden.toolbar {
                     return;
+                }
+                if fields {
+                    super::view_rail::show_header_fields(app, ui);
+                }
+                if header {
+                    panel_buttons(app, ui);
                 }
                 if compact_search {
                     IconButton::command(IconId::new("search"), "view.palette").label(tl!("Find tools and commands")).show(ui);
@@ -91,6 +109,17 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                 if hidden.toolbar {
                     return;
                 }
+                if compact_modes {
+                    let button = IconButton::new(IconId::new("layout-grid")).label(tl!("Modes")).popup(PopupKind::Menu).show(ui);
+                    Menu::new(tl!("Modes")).opened_by(&button.response, Trigger::Press).show(ui, |ui, _| {
+                        for (mode, label) in MODES {
+                            if MenuItem::new(tl!(label)).show(ui).ran {
+                                chosen = Some(mode);
+                            }
+                        }
+                    });
+                    return;
+                }
                 // The bar lays its parts out along an unbounded row, so the strip takes its natural length (16.3).
                 let strip = TabStrip::new(tl!("Modes")).kind(TabKind::Text).natural_height(true);
                 let strip = match shown {
@@ -102,16 +131,35 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                     if let CollectionEvent::Selection(SelectionChange::Set(keys)) = event
                         && let Some((mode, _)) = keys.last().and_then(|at| MODES.get(*at))
                     {
-                        app.switch_mode(ui.ctx(), *mode, true);
+                        chosen = Some(*mode);
                     }
                 }
             });
+        if let Some(mode) = chosen {
+            app.switch_mode(ui.ctx(), mode, true);
+        }
     });
     if app.palette_open {
         let ctx = ui.ctx().clone();
         let entries = palette_entries(app, &ctx);
         CommandPalette::new(tl!("Find tools and commands"), &entries, Bind::bound(&mut app.palette_open)).show(ui);
     }
+}
+
+/// The assistant opens beside the page. Less frequent panels share one menu in the header.
+fn panel_buttons(_app: &PdfCraftApp, ui: &mut egui::Ui) {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let opened = _app.right() == Some(crate::RightPanel::ReadingChat);
+        let action = if opened { CommandRef::new("view.side_panel") } else { crate::menus::panel_command("reading_chat") };
+        IconButton::command(IconId::new("sparkles"), action).label(tl!("Reading assistant")).selected(opened).show(ui);
+    }
+    let button = IconButton::new(IconId::new("panel-right")).label(tl!("Side panels")).popup(PopupKind::Menu).show(ui);
+    Menu::new(tl!("Side panels")).opened_by(&button.response, Trigger::Press).show(ui, |ui, _| {
+        for (_, name, label) in crate::menus::PANELS {
+            MenuItem::command(crate::menus::panel_command(name)).label(tl!(*label)).show(ui);
+        }
+    });
 }
 
 /// What the palette searches: the menus' commands, each ready tool group, and the catalogue items

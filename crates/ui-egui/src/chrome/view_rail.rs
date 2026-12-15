@@ -19,20 +19,39 @@ use crate::PdfCraftApp;
 /// nothing while the controls sit in the bar above the document (#5240).
 pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut Ui) {
     if !app.rail_controls_top {
-        ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| controls(app, ui, false));
+        ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| controls(app, ui, Placement::Rail));
     }
 }
 
 /// Shows the same controls in a row, for the bar above the document.
 pub(crate) fn show_top(app: &mut PdfCraftApp, ui: &mut Ui) {
-    controls(app, ui, true);
+    controls(app, ui, Placement::Top);
 }
 
-fn controls(app: &mut PdfCraftApp, ui: &mut Ui, top: bool) {
+/// Width of the two editable fields in the document header, before the row's spacing.
+pub(super) fn header_field_width(ui: &Ui) -> f32 {
+    let cell = Env::of(ui).tokens.size.rail.button;
+    cell * (1.0 + ZOOM_CELLS)
+}
+
+const ZOOM_CELLS: f32 = 1.75;
+
+pub(super) fn show_header_fields(app: &mut PdfCraftApp, ui: &mut Ui) {
+    controls(app, ui, Placement::Header);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Placement {
+    Rail,
+    Top,
+    Header,
+}
+
+fn controls(app: &mut PdfCraftApp, ui: &mut Ui, placement: Placement) {
+    let top = placement != Placement::Rail;
     let Some((index, id)) = app.active_ids() else { return };
     let Some(doc) = app.session.get(id) else { return };
     let page_count = doc.info.pages.len();
-    let labels: Vec<String> = doc.info.pages.iter().map(|p| p.label.clone()).collect();
     let rail_on_right = app.rail_side == DockSide::End;
     let Some(view) = app.views.get_mut(index) else { return };
     let current = view.current();
@@ -40,7 +59,7 @@ fn controls(app: &mut PdfCraftApp, ui: &mut Ui, top: bool) {
     let Some(page) = doc.info.pages.get(current) else { return };
     let page_size = Size::new(f64::from(page.width.max(1.0)), f64::from(page.height.max(1.0)));
 
-    if top {
+    if placement == Placement::Top {
         // Keep the way back in the visible start of the row even at a narrow window width.
         let icon = if rail_on_right { "panel_right" } else { "panel_left" };
         IconButton::command(IconId::new(icon), "view.rail.in_rail").show(ui);
@@ -52,14 +71,24 @@ fn controls(app: &mut PdfCraftApp, ui: &mut Ui, top: bool) {
         let width = if top { env.tokens.size.rail.button } else { ui.available_width() };
         (egui::vec2(width, env.tokens.size.control.md), env.tokens.typography.caption.size)
     };
+    let label = page.label.as_str();
+    // Out of range (an empty document) reads "Page 0 of 0", never past the end.
+    let shown = if current < page_count { current + 1 } else { page_count };
+    let of = crate::i18n::fmt(crate::i18n::t("Page {p} of {n}"), &[("p", &shown.to_string()), ("n", &page_count.to_string())]);
     // Taken once, in the pass that shows the field, also while the field is not focused.
-    let reselect = std::mem::take(&mut view.page_input_reselect);
+    let reselect = !ui.is_sizing_pass() && std::mem::take(&mut view.page_input_reselect);
     let input_id = view.page_input_id();
     let had_focus = focus::is_focused(ui.ctx(), input_id);
     let (field_rect, _) = ui.allocate_exact_size(field_size, egui::Sense::hover());
-    let focus_page = ui.ctx().data_mut(|data| data.remove_temp::<bool>(input_id.with("rail-placement-focus"))).unwrap_or_default();
-    let page_field =
-        TextField::new("Current page", Bind::bound(&mut view.page_input)).id(input_id).centred().select_on_focus().select_all(reselect).submits();
+    let focus_page =
+        !ui.is_sizing_pass() && ui.ctx().data_mut(|data| data.remove_temp::<bool>(input_id.with("rail-placement-focus"))).unwrap_or_default();
+    let page_field = TextField::new("Current page", Bind::bound(&mut view.page_input))
+        .id(input_id)
+        .tooltip(of.clone())
+        .centred()
+        .select_on_focus()
+        .select_all(reselect)
+        .submits();
     let page_field = if focus_page { page_field.request_focus(focus::FocusRequest::Take) } else { page_field };
     let edit = page_field.show_at(ui, field_rect);
     if !edit.events.is_empty() {
@@ -76,6 +105,7 @@ fn controls(app: &mut PdfCraftApp, ui: &mut Ui, top: bool) {
         });
     if edit.submitted || return_pressed {
         let typed = view.page_input.clone();
+        let labels = doc.info.pages.iter().map(|page| page.label.clone()).collect::<Vec<_>>();
         view.go_to_typed(&typed, &labels);
         view.page_input_draft = false;
     }
@@ -84,39 +114,42 @@ fn controls(app: &mut PdfCraftApp, ui: &mut Ui, top: bool) {
     }
     // Navigation updates the box, never text being typed into it: the field keeps the focus after Enter, and its
     // focus is on its text part, which counts as the field.
-    if !(view.page_input_draft && focus::is_focused(ui.ctx(), edit.response.id)) {
+    if !ui.is_sizing_pass() && !(view.page_input_draft && focus::is_focused(ui.ctx(), edit.response.id)) {
         view.page_input_draft = false;
-        view.page_input = view.current_page_label(labels.get(view.current()).map(String::as_str));
+        view.page_input = view.current_page_label(doc.info.pages.get(view.current()).map(|page| page.label.as_str()));
     }
 
-    let label = labels.get(current).map_or("", String::as_str);
-    // Out of range (an empty document) reads "Page 0 of 0", never past the end.
-    let shown = if current < page_count { current + 1 } else { page_count };
-    let of = crate::i18n::fmt(crate::i18n::t("Page {p} of {n}"), &[("p", &shown.to_string()), ("n", &page_count.to_string())]);
-    let position = super::page_position(current, page_count, label);
     // "1488/1500" has no space to wrap at and is wider than the rail: it breaks after the slash instead.
-    let one_line =
-        ui.fonts_mut(|fonts| fonts.layout_no_wrap(position.clone(), egui::FontId::proportional(caption_size), egui::Color32::PLACEHOLDER).size().x);
-    if top {
-        Text::new(position).role(TypeRole::Caption).tooltip(of).show(ui);
-    } else {
-        let position = if one_line > ui.available_width() { position.replacen('/', "/\n", 1) } else { position };
-        ui.vertical_centered(|ui| Text::new(position).role(TypeRole::Caption).tooltip(of).show(ui));
-    }
+    if placement != Placement::Header {
+        let position = super::page_position(current, page_count, label);
+        if top {
+            Text::new(position).role(TypeRole::Caption).tooltip(of).show(ui);
+        } else {
+            let one_line = ui.fonts_mut(|fonts| {
+                fonts.layout_no_wrap(position.clone(), egui::FontId::proportional(caption_size), egui::Color32::PLACEHOLDER).size().x
+            });
+            let position = if one_line > ui.available_width() { position.replacen('/', "/\n", 1) } else { position };
+            ui.vertical_centered(|ui| Text::new(position).role(TypeRole::Caption).tooltip(of).show(ui));
+        }
 
-    IconButton::command(IconId::new("chevron_left"), "view.previous_view").show(ui);
-    IconButton::command(IconId::new("chevron_right"), "view.next_view").show(ui);
-    IconButton::command(IconId::new("chevron_up"), "view.previous_page").show(ui);
-    IconButton::command(IconId::new("chevron_down"), "view.next_page").show(ui);
+        IconButton::command(IconId::new("chevron_left"), "view.previous_view").show(ui);
+        IconButton::command(IconId::new("chevron_right"), "view.next_view").show(ui);
+        IconButton::command(IconId::new("chevron_up"), "view.previous_page").show(ui);
+        IconButton::command(IconId::new("chevron_down"), "view.next_page").show(ui);
+    }
 
     // The percent suffix and three digits need the rail's full width, not an icon button's width.
     // In a row the field takes a fixed width, not what is left.
-    let zoom_width = if top { field_size.x * 1.75 } else { ui.available_width() };
+    let zoom_width = if top { field_size.x * ZOOM_CELLS } else { ui.available_width() };
     let zoom_size = egui::vec2(zoom_width, field_size.y);
     let (zoom_rect, _) = ui.allocate_exact_size(zoom_size, egui::Sense::hover());
     let field = ZoomField::new("Zoom", view.canvas_view(), page_size).scale(ZoomScale::Points).show_at(ui, zoom_rect);
     if let Some(edited) = field.view.committed() {
         view.apply_canvas_view(edited);
+    }
+
+    if placement == Placement::Header {
+        return;
     }
 
     IconButton::command(IconId::new("zoom_in"), "view.zoom.in").show(ui);
