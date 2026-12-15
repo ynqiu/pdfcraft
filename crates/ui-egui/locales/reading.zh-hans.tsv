@@ -47,6 +47,10 @@
 	The provider could not complete the request.	服务未能完成请求。
 	The provider returned no readable Chat Completions answer.	服务没有返回可读取的 Chat Completions 答复。
 	The API key has an invalid format.	API 密钥格式无效。
+	Check the API key and permission to list models.	请检查 API 密钥，以及该密钥读取模型列表的权限。
+	This service does not expose a model list at this URL. Enter a model ID manually.	服务未在此地址提供模型列表，请手动输入模型 ID。
+	The provider returned an unreadable model list. Enter a model ID manually.	无法读取服务返回的模型列表，请手动输入模型 ID。
+	The model list is too large. Enter a model ID manually.	模型列表过大，请手动输入模型 ID。
 	The provider took too long to respond.	等待服务答复超时。
 	Connection failed. Check the provider address, network and TLS certificate.	连接失败。请检查服务地址、网络和 TLS 证书。
 	Local Ollama	本地 Ollama
@@ -60,3 +64,15 @@
 	Enter the service's base URL.	请输入服务地址。
 	Close window	关闭窗口
 	Ollama reached its output limit. Ask for a shorter answer or select a smaller passage.	Ollama 已达到输出长度上限。请要求更简短的回答，或缩小选区后重试。
+	Enter the provider’s model ID	输入服务商提供的模型 ID
+	Paste an API key	粘贴 API 密钥
+	Ask about this page…	输入关于本页的问题…
+	Fetch available models	获取可用模型
+	Refresh available models	刷新可用模型
+	Retry fetching models	重试获取模型
+	Fetching models…	正在获取模型…
+	You can still enter a model ID above.	也可以在上方直接输入模型 ID。
+	This service listed no models. Enter a model ID above.	服务未列出可用模型。可以在上方直接输入模型 ID。
+	Search models	搜索模型
+	No models match this search.	没有匹配的模型。
+	Choose another model	重新选择模型

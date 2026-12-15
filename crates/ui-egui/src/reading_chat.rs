@@ -2,6 +2,7 @@
 mod compatible;
 mod connection;
 mod ollama;
+mod remote_models;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -9,7 +10,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use craft::pages::ui::TextSelection;
 use craft::ui::choice::Checkbox;
-use craft::ui::contract::{Bind, Entry, Props as _, Show as _};
+use craft::ui::contract::{Bind, Entry, Props as _, Show as _, Sizing};
 use craft::ui::pickers::Select;
 use craft::ui::runtime::access::{Politeness, announce};
 use craft::ui::runtime::focus::{self, FocusTarget};
@@ -56,6 +57,7 @@ pub(crate) struct ReadingChat {
     models: Models,
     service: Service,
     remote: Connection,
+    remote_models: remote_models::RemoteModels,
     focus_requested: bool,
     connection_epoch: u64,
 }
@@ -84,7 +86,7 @@ impl ReadingChat {
                 (Ok("127.0.0.1:11434".to_owned()), !self.models.names.is_empty())
             }
             Service::Compatible => {
-                if self.remote.settings(ui) {
+                if self.remote.settings(ui, &mut self.remote_models) {
                     self.connection_epoch = self.connection_epoch.wrapping_add(1);
                     self.conversations.retain(|(_, service), _| *service != Service::Compatible);
                 }
@@ -138,13 +140,12 @@ impl Models {
                 }
             }
         }
-        let label = ui.label(tl!("Local model"));
+        ui.label(tl!("Local model"));
         ui.horizontal_wrapped(|ui| {
             if !self.names.is_empty() {
                 let entries: Vec<_> = self.names.iter().map(|model| Entry::new(model.clone(), model.clone())).collect();
                 let previous = self.selected.clone();
-                let select = Select::new(tl!("Local model"), Bind::bound(&mut self.selected), &entries).show(ui);
-                select.response.labelled_by(label.id);
+                Select::new(tl!("Local model"), Bind::bound(&mut self.selected), &entries).show(ui);
                 self.user_selected |= previous != self.selected;
             }
             if self.reply.is_some() {
@@ -405,9 +406,11 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
 
 /// The document shell routes a text field's Enter to the field through the framework's key owner.
 fn question_field(ui: &mut egui::Ui, draft: &mut String, doc: DocId, service: Service, epoch: u64, request_focus: &mut bool) -> bool {
-    let label = ui.label(tl!("Question"));
+    ui.label(tl!("Question"));
     let input = TextField::new(tl!("Question"), Bind::bound(draft))
         .id_salt(("reading-question", doc.0, service, epoch))
+        .sizing(Sizing::FillWidth)
+        .placeholder(tl!("Ask about this page…"))
         .lines(2)
         .limit(MAX_QUESTION_CHARS)
         .submits()
@@ -415,8 +418,7 @@ fn question_field(ui: &mut egui::Ui, draft: &mut String, doc: DocId, service: Se
     if !ui.is_sizing_pass() && std::mem::take(request_focus) {
         focus::request(ui.ctx(), FocusTarget::Id(input.response.id));
     }
-    let response = input.response.labelled_by(label.id);
-    if ui.is_sizing_pass() || !focus::is_focused(ui.ctx(), response.id) {
+    if ui.is_sizing_pass() || !focus::is_focused(ui.ctx(), input.response.id) {
         return false;
     }
     // The IME has already filtered Return presses that confirm marked text. Match the modifiers
@@ -495,7 +497,7 @@ mod tests {
         fixture.settle();
         fixture.type_text("Why?");
         fixture.key(egui::Key::Enter, egui::Modifiers::NONE);
-        fixture.type_text("Explain");
+        fixture.frame_through(vec![egui::Event::Paste("Explain".into())]);
         fixture.idle(2);
         assert_eq!(draft.borrow().as_str(), "Why?\nExplain");
         assert_eq!(submits.get(), 0);

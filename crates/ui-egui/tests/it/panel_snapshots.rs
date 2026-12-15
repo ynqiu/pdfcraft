@@ -207,6 +207,12 @@ fn open(p: RightPanel) -> (Harness<'static, PdfCraftApp>, &'static str) {
             let mut h = harness("reading_chat");
             h.get_by_label("OpenAI-compatible").click();
             h.run_steps(3);
+            h.get_by_role_and_label(Role::TextInput, "Base URL").click();
+            h.run_steps(1);
+            h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+            h.run_steps(1);
+            h.event(egui::Event::Text("https://example.invalid/v1".into()));
+            h.run_steps(3);
             return (h, "reading_chat");
         }
         RightPanel::Accessibility => {
@@ -296,4 +302,49 @@ fn every_panel_matches_its_snapshot() {
 "
         )
     );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn reading_assistant_paste_from_a_menu_and_a_keyboard_stays_in_the_focused_input() {
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).with_os(egui::os::OperatingSystem::Mac).build_eframe(|cc| {
+        support::install_runtime(&cc.egui_ctx);
+        craft::ui::testing::windows::set_os(&cc.egui_ctx, craft::host::target::Os::Mac);
+        let mut app = support::inline_app();
+        app.set_option(&cc.egui_ctx, "language", "en").unwrap();
+        app.open_bytes(&cc.egui_ctx, "test.pdf", None, fixture()).unwrap();
+        app.set_option(&cc.egui_ctx, "panel", "reading_chat").unwrap();
+        app
+    });
+    h.run_steps(6);
+    h.get_by_label("OpenAI-compatible").click();
+    h.run_steps(3);
+    let id = h.state().views[0].id;
+    let generation = h.state().session.get(id).unwrap().edit_generation();
+
+    for (role, label, text, menu) in [
+        (Role::TextInput, "Base URL", "https://example.invalid/v1", true),
+        (Role::PasswordInput, "API key (optional)", "example-only", false),
+        (Role::TextInput, "Model ID", "example-model", true),
+        (Role::MultilineTextInput, "Question", "Explain this page", false),
+    ] {
+        h.get_by_role_and_label(role, label).click();
+        h.run_steps(2);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.run_steps(2);
+        if menu {
+            support::fire_menu(&mut h, "edit.paste");
+            assert!(support::asked_for_the_clipboard(&h), "menu requests the platform paste for {label}");
+        }
+        // The macOS menu and keyboard integration both deliver the same event.
+        h.event(egui::Event::Paste(text.into()));
+        h.run_steps(3);
+        let shown = h.get_by_role_and_label(role, label).value();
+        if role == Role::PasswordInput {
+            assert!(shown.is_none(), "a password field exposes no AX value");
+        } else {
+            assert_eq!(shown.as_deref(), Some(text), "the intended field contains the paste");
+        }
+        assert_eq!(h.state().session.get(id).unwrap().edit_generation(), generation);
+    }
 }

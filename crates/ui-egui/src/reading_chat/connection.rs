@@ -1,4 +1,8 @@
 //! The destination of one request, captured when the reader presses Send.
+use craft::ui::contract::{Bind, Props as _, Show as _, Sizing};
+use craft::ui::text::TextField;
+
+use super::remote_models::RemoteModels;
 use super::{compatible, ollama};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -13,39 +17,33 @@ pub(super) struct Connection {
     url: String,
     model: String,
     key: String,
+    key_field_epoch: u64,
 }
 
 impl Default for Connection {
     fn default() -> Self {
-        Self { url: String::from("https://api.openai.com/v1"), model: String::new(), key: String::new() }
+        Self { url: String::from("https://api.openai.com/v1"), model: String::new(), key: String::new(), key_field_epoch: 0 }
     }
 }
 
 impl Connection {
     /// Returns true when old conversations must be detached from this destination.
-    pub(super) fn settings(&mut self, ui: &mut egui::Ui) -> bool {
+    pub(super) fn settings(&mut self, ui: &mut egui::Ui, models: &mut RemoteModels) -> bool {
         let mut changed = false;
         egui::CollapsingHeader::new(tl!("Connection settings")).default_open(self.model.is_empty()).show(ui, |ui| {
-            let url = ui.label(tl!("Base URL"));
-            let field = ui.add(egui::TextEdit::singleline(&mut self.url).char_limit(2048).desired_width(f32::INFINITY));
-            if field.changed() {
-                // A credential belongs to the server for which the reader entered it.
+            if setting(ui, tl!("Base URL"), "https://api.example.com/v1", &mut self.url, 2048, None) {
+                // The new destination receives a fresh password editor, including its undo history.
                 self.key.clear();
+                self.key_field_epoch = self.key_field_epoch.wrapping_add(1);
                 changed = true;
             }
-            field.labelled_by(url.id);
-            let model = ui.label(tl!("Model ID"));
-            ui.add(egui::TextEdit::singleline(&mut self.model).char_limit(256).desired_width(f32::INFINITY)).labelled_by(model.id);
-            let label = ui.label(tl!("API key (optional)"));
-            let key = ui.add(
-                egui::TextEdit::singleline(&mut self.key)
-                    .id_salt(("reading-api-key", &self.url))
-                    .char_limit(4096)
-                    .password(true)
-                    .desired_width(f32::INFINITY),
-            );
-            changed |= key.changed();
-            key.labelled_by(label.id);
+            changed |= setting(ui, tl!("API key (optional)"), tl!("Paste an API key"), &mut self.key, 4096, Some(self.key_field_epoch));
+            if changed {
+                // Drop the receiver as well as the visible list. A late reply belongs to the old credentials.
+                *models = RemoteModels::default();
+            }
+            setting(ui, tl!("Model ID"), tl!("Enter the provider’s model ID"), &mut self.model, 256, None);
+            models.show(ui, &self.url, &self.key, &mut self.model);
             ui.small(tl!("Credentials stay in memory. Changing the URL or key starts a new conversation for this service."));
         });
         changed
@@ -61,5 +59,77 @@ impl Connection {
 
     pub(super) fn chat(&self, messages: &[ollama::Message], png: Option<&[u8]>) -> Result<String, String> {
         compatible::chat(self.url.trim(), self.key.trim(), self.model.trim(), messages, png)
+    }
+}
+
+/// A framework text stop owns paste from the keyboard and Edit menu while it has focus.
+fn setting(ui: &mut egui::Ui, label: &str, hint: &str, value: &mut String, limit: usize, password_epoch: Option<u64>) -> bool {
+    ui.label(label);
+    let mut field = TextField::new(label.to_owned(), Bind::given(value.clone()))
+        .id_salt(("reading-connection", label, password_epoch))
+        .sizing(Sizing::FillWidth)
+        .placeholder(hint.to_owned())
+        .limit(limit);
+    if password_epoch.is_some() {
+        field = field.masked();
+    }
+    let output = field.show(ui);
+    if let Some(next) = output.events.landed()
+        && next != value
+    {
+        value.clone_from(next);
+        return true;
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use craft::ui::runtime::commands::{self, FireSource};
+    use craft::ui::testing::Fixture;
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    #[test]
+    fn focused_connection_fields_accept_paste_and_keep_credentials_private() {
+        let connection = Rc::new(RefCell::new(Connection::default()));
+        let changes = Rc::new(Cell::new(0));
+        let (data, count) = (Rc::clone(&connection), Rc::clone(&changes));
+        let mut models = RemoteModels::default();
+        let mut ui = Fixture::new(move |ui| {
+            if data.borrow_mut().settings(ui, &mut models) {
+                count.set(count.get() + 1);
+            }
+        });
+        ui.settle();
+
+        let url = ui.by_label("Base URL").unwrap();
+        ui.click(&url);
+        ui.key(egui::Key::A, egui::Modifiers::COMMAND);
+        ui.frame_through(vec![egui::Event::Paste("https://one.example/v1".into())]);
+        assert_eq!(connection.borrow().url, "https://one.example/v1");
+        assert_eq!(changes.get(), 1);
+
+        let model = ui.by_label("Model ID").unwrap();
+        ui.click(&model);
+        assert!(commands::fire(ui.ctx(), "edit.paste", FireSource::Menu));
+        ui.frame_through(vec![egui::Event::Paste("example-model".into())]);
+        assert_eq!(connection.borrow().model, "example-model");
+
+        let key = ui.by_label("API key (optional)").unwrap();
+        ui.click(&key);
+        ui.frame_through(vec![egui::Event::Paste("example-only".into())]);
+        assert!(connection.borrow().key == "example-only");
+        assert_eq!(ui.tree().value_of(key.node), None);
+        assert_eq!(changes.get(), 2);
+
+        ui.click(&url);
+        ui.key(egui::Key::A, egui::Modifiers::COMMAND);
+        ui.frame_through(vec![egui::Event::Paste("https://two.example/v1".into())]);
+        assert!(connection.borrow().key.is_empty());
+        assert_eq!(changes.get(), 3);
+        let new_key = ui.by_label("API key (optional)").unwrap();
+        assert_ne!(key.node, new_key.node);
     }
 }

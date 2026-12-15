@@ -6,15 +6,19 @@ TabPanel "Reading assistant"
   Button "OpenAI-compatible" [on]
   DisclosureTriangle "Connection settings"
   Label = "Base URL"
-  TextInput "Base URL" = "https://api.openai.com/v1"
-  Label = "Model ID"
-  TextInput "Model ID"
+  TextInput "Base URL" = "https://example.invalid/v1"
+  TextInput = "https://example.invalid/v1"
   Label = "API key (optional)"
   PasswordInput "API key (optional)"
+  PasswordInput
+  Label = "Model ID"
+  TextInput "Model ID"
+  TextInput
+  Button "Fetch available models"
   Label = "Credentials stay in memory. Changing the URL or key starts a new conversation for this service."
   Label = "Ask about the current page, or select a passage to discuss it."
   Label = "Page 1 · Page text"
-  Label = "Send to api.openai.com"
+  Label = "Send to example.invalid"
   Label "Include page image"
   CheckBox "Include page image" [off]
   Label = "Question"

@@ -1,7 +1,8 @@
 //! Non-streaming Chat Completions for a provider selected in the reading panel.
 
+use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use serde::Deserialize;
@@ -15,6 +16,8 @@ use super::ollama::Message;
 
 const REQUEST_LIMIT: usize = 16 * 1024 * 1024;
 const RESPONSE_LIMIT: u64 = 2 * 1024 * 1024;
+const MAX_MODELS: usize = 8192;
+const MAX_LIST_PAGES: usize = 32;
 
 fn invalid_url() -> String {
     tl!("Enter an HTTPS API base URL, or an HTTP URL on this computer. Omit credentials, queries and fragments.").to_string()
@@ -128,10 +131,7 @@ struct Answer {
     refusal: Option<String>,
 }
 
-pub(super) fn chat(base_url: &str, api_key: &str, model: &str, messages: &[Message], page_png: Option<&[u8]>) -> Result<String, String> {
-    let url = endpoint(base_url)?;
-    let key = api_key.trim();
-    let body = request_body(model, messages, page_png)?;
+fn agent(url: &Url) -> ureq::Agent {
     let config = ureq::Agent::config_builder()
         .tls_config(TlsConfig::builder().root_certs(RootCerts::PlatformVerifier).build())
         .max_redirects(0)
@@ -139,9 +139,12 @@ pub(super) fn chat(base_url: &str, api_key: &str, model: &str, messages: &[Messa
         .timeout_global(Some(Duration::from_secs(180)))
         .http_status_as_error(false);
     // A configured HTTPS service can use the user's proxy. Local prompts stay on loopback.
-    let config = if loopback(&url) { config.proxy(None) } else { config };
-    let agent: ureq::Agent = config.build().into();
-    let mut request = agent.post(url.as_str()).content_type("application/json");
+    let config = if loopback(url) { config.proxy(None) } else { config };
+    config.build().into()
+}
+
+fn authorize<B>(mut request: ureq::RequestBuilder<B>, api_key: &str) -> Result<ureq::RequestBuilder<B>, String> {
+    let key = api_key.trim();
     if !key.is_empty() {
         let invalid_key = || tl!("The API key has an invalid format.").to_string();
         if key.len() > 8192 || key.chars().any(char::is_whitespace) {
@@ -152,10 +155,21 @@ pub(super) fn chat(base_url: &str, api_key: &str, model: &str, messages: &[Messa
         value.set_sensitive(true);
         request = request.header(AUTHORIZATION, value);
     }
-    let mut response = request.send(body.as_slice()).map_err(|err| match err {
+    Ok(request)
+}
+
+fn connection_error(err: ureq::Error) -> String {
+    match err {
         ureq::Error::Timeout(_) => tl!("The provider took too long to respond.").to_string(),
         _ => tl!("Connection failed. Check the provider address, network and TLS certificate.").to_string(),
-    })?;
+    }
+}
+
+pub(super) fn chat(base_url: &str, api_key: &str, model: &str, messages: &[Message], page_png: Option<&[u8]>) -> Result<String, String> {
+    let url = endpoint(base_url)?;
+    let body = request_body(model, messages, page_png)?;
+    let request = agent(&url).post(url.as_str()).content_type("application/json");
+    let mut response = authorize(request, api_key)?.send(body.as_slice()).map_err(connection_error)?;
     let status = response.status();
     if !status.is_success() {
         return Err(http_error(status.as_u16()));
@@ -167,6 +181,84 @@ pub(super) fn chat(base_url: &str, api_key: &str, model: &str, messages: &[Messa
     Ok(text)
 }
 
+#[derive(Deserialize)]
+struct ModelPage {
+    data: Vec<Model>,
+    #[serde(default)]
+    has_more: bool,
+    last_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Model {
+    id: String,
+}
+
+fn model_list_invalid() -> String {
+    tl!("The provider returned an unreadable model list. Enter a model ID manually.").to_string()
+}
+
+fn list_limit() -> String {
+    tl!("The model list is too large. Enter a model ID manually.").to_string()
+}
+
+fn model_list_url(base: &str) -> Result<Url, String> {
+    let mut url = endpoint(base)?;
+    url.path_segments_mut().map_err(|_| invalid_url())?.pop().pop().push("models");
+    Ok(url)
+}
+
+/// Lists IDs from this provider. Optional cursor pages stay on the original endpoint, even if a
+/// provider includes a separate next-page URL. Bound total bytes, pages, IDs and elapsed time.
+pub(super) fn list_models(base_url: &str, api_key: &str) -> Result<Vec<String>, String> {
+    let mut url = model_list_url(base_url)?;
+    let client = agent(&url);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut remaining = RESPONSE_LIMIT;
+    let mut models = BTreeSet::new();
+    let mut cursors = BTreeSet::new();
+    for _ in 0..MAX_LIST_PAGES {
+        let timeout = deadline.checked_duration_since(Instant::now()).ok_or_else(|| tl!("The provider took too long to respond.").to_string())?;
+        let request = client.get(url.as_str()).header("Accept", "application/json").config().timeout_global(Some(timeout)).build();
+        let mut response = authorize(request, api_key)?.call().map_err(connection_error)?;
+        let status = response.status().as_u16();
+        if !response.status().is_success() {
+            let detail = match status {
+                401 | 403 => tl!("Check the API key and permission to list models."),
+                404 | 405 | 501 => tl!("This service does not expose a model list at this URL. Enter a model ID manually."),
+                _ => return Err(http_error(status)),
+            };
+            return Err(format!("HTTP {status} · {detail}"));
+        }
+        let bytes = response.body_mut().with_config().limit(remaining).read_to_vec().map_err(|err| match err {
+            ureq::Error::BodyExceedsLimit(_) => list_limit(),
+            _ => model_list_invalid(),
+        })?;
+        remaining -= bytes.len() as u64;
+        let page: ModelPage = serde_json::from_slice(&bytes).map_err(|_| model_list_invalid())?;
+        let cursor = page.last_id.or_else(|| page.data.last().map(|m| m.id.clone()));
+        for model in page.data {
+            let id = model.id.trim();
+            if id.is_empty() || id.chars().any(char::is_control) {
+                return Err(model_list_invalid());
+            }
+            models.insert(id.to_owned());
+            if models.len() > MAX_MODELS {
+                return Err(list_limit());
+            }
+        }
+        if !page.has_more {
+            return Ok(models.into_iter().collect());
+        }
+        let cursor = cursor.filter(|s| !s.trim().is_empty() && s.len() <= 4096).ok_or_else(model_list_invalid)?;
+        if !cursors.insert(cursor.clone()) {
+            return Err(model_list_invalid());
+        }
+        url.query_pairs_mut().clear().append_pair("after", &cursor);
+    }
+    Err(list_limit())
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::{BufRead, BufReader, Read, Write};
@@ -175,36 +267,43 @@ mod tests {
 
     use serde_json::{Value, json};
 
-    use super::{Message, chat, destination_host, endpoint};
+    use super::{Message, chat, destination_host, endpoint, list_models, model_list_url};
 
     fn provider(status: u16, extra_headers: &str, response: Value) -> (String, thread::JoinHandle<(String, Value)>) {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let base = format!("http://{}/gateway/v1/", listener.local_addr().unwrap());
-        let response = response.to_string();
         let extra_headers = extra_headers.to_owned();
-        let task = thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut reader = BufReader::new(&stream);
-            let mut headers = String::new();
-            let mut length = 0;
-            loop {
-                let mut line = String::new();
-                if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
-                    break;
-                }
-                if let Some((key, value)) = line.split_once(':')
-                    && key.eq_ignore_ascii_case("content-length")
-                {
-                    length = value.trim().parse().unwrap();
-                }
-                headers.push_str(&line);
-            }
-            let mut body = vec![0; length];
-            reader.read_exact(&mut body).unwrap();
-            write!(stream, "HTTP/1.1 {status} Test\r\n{extra_headers}Connection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{response}", response.len()).unwrap();
-            (headers, serde_json::from_slice(&body).unwrap())
-        });
+        let task = thread::spawn(move || exchange(&listener, status, &extra_headers, response));
         (base, task)
+    }
+
+    fn exchange(listener: &TcpListener, status: u16, extra_headers: &str, response: Value) -> (String, Value) {
+        let response = response.to_string();
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(&stream);
+        let mut headers = String::new();
+        let mut length = 0;
+        loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                break;
+            }
+            if let Some((key, value)) = line.split_once(':')
+                && key.eq_ignore_ascii_case("content-length")
+            {
+                length = value.trim().parse().unwrap();
+            }
+            headers.push_str(&line);
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).unwrap();
+        write!(
+            stream,
+            "HTTP/1.1 {status} Test\r\n{extra_headers}Connection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{response}",
+            response.len()
+        )
+        .unwrap();
+        (headers, if body.is_empty() { Value::Null } else { serde_json::from_slice(&body).unwrap() })
     }
 
     #[test]
@@ -227,6 +326,49 @@ mod tests {
         assert_eq!(endpoint("https://provider.test/gateway/chat/completions/").unwrap().path(), "/gateway/chat/completions");
         assert_eq!(endpoint("http://localhost:1234/v1").unwrap().host_str(), Some("127.0.0.1"));
         assert_eq!(destination_host("http://[::1]:1234/v1").unwrap(), "[::1]:1234");
+        for (base, expected) in [
+            ("https://provider.test", "/v1/models"),
+            ("https://provider.test/v1/", "/v1/models"),
+            ("https://provider.test/vendor/beta///", "/vendor/beta/models"),
+            ("https://provider.test/vendor/v1/chat/completions/", "/vendor/v1/models"),
+            ("https://provider.test/chat/completions", "/models"),
+        ] {
+            assert_eq!(model_list_url(base).unwrap().path(), expected);
+        }
+    }
+
+    #[test]
+    fn lists_models_with_bearer_across_cursor_pages_on_the_original_endpoint() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let url = format!("http://{}/gateway/v1/chat/completions", listener.local_addr().unwrap());
+        let task = thread::spawn(move || {
+            let first = json!({"data":[{"id":"zeta"},{"id":"alpha"}],"has_more":true,"last_id":"a&b/1","next":"https://elsewhere.test"});
+            let second = json!({"data":[{"id":"alpha"},{"id":"vision"}]});
+            [exchange(&listener, 200, "", first), exchange(&listener, 200, "", second)]
+        });
+        assert_eq!(list_models(&url, "test-token").unwrap(), ["alpha", "vision", "zeta"]);
+        for ((headers, body), path) in task.join().unwrap().into_iter().zip(["/gateway/v1/models", "/gateway/v1/models?after=a%26b%2F1"]) {
+            assert!(headers.starts_with(&format!("GET {path} ")));
+            assert!(headers.to_ascii_lowercase().contains("authorization: bearer test-token\r\n"));
+            assert!(body.is_null());
+        }
+    }
+
+    #[test]
+    fn lists_no_models_without_a_key_and_reports_unavailable_lists_safely() {
+        let (base, task) = provider(200, "", json!({"object":"list", "data":[]}));
+        assert!(list_models(&base, "").unwrap().is_empty());
+        assert!(!task.join().unwrap().0.to_ascii_lowercase().contains("authorization:"));
+        for status in [401, 403, 404, 405, 307] {
+            let (base, task) = provider(status, "Location: https://other.test/elsewhere\r\n", json!({"error":{"message":"test-token: private"}}));
+            let message = list_models(&base, "test-token").unwrap_err();
+            task.join().unwrap();
+            assert!(message.contains(&status.to_string()));
+            assert!(!message.contains("test-token") && !message.contains("private"));
+        }
+        let (base, task) = provider(200, "", json!({"choices":[]}));
+        assert!(list_models(&base, "").is_err());
+        task.join().unwrap();
     }
 
     #[test]
