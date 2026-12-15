@@ -24,6 +24,7 @@ TabPanel "Reading assistant"
   Group "Actions"
     MultilineTextInput "Question"
     MultilineTextInput
+    Label "Full document"
     CheckBox "Full document" [on]
     Button "Send" [disabled]
     Button "Switch model" = "Choose model"
