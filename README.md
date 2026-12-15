@@ -7,4 +7,4 @@
 
 此版本使用本地签名，未经过 Apple 公证。如果系统提示无法验证开发者，可以对照校验文件确认下载完整，再参照 [Apple 的打开说明](https://support.apple.com/zh-cn/102445)。
 
-[本版本源码](https://github.com/ynqiu/pdfcraft/tree/ab010d97cc040821df74ef08ed3cd6d23ab35252) · [SHA-256 校验文件](SHA256SUMS)
+[本版本源码](https://github.com/ynqiu/pdfcraft/tree/04cf411634788fe4758693961c03d63e829a9ea7) · [SHA-256 校验文件](SHA256SUMS)
