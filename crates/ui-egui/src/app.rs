@@ -851,6 +851,8 @@ impl eframe::App for PdfCraftApp {
 
 impl PdfCraftApp {
     fn logic_unguarded(&mut self, ctx: &egui::Context) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.reading_chat.sync_libraries(ctx, &self.session);
         #[cfg(test)]
         self.injected_panic(crate::frame_guard::FramePart::Logic);
         // Files the operating system asked to open reach the intake before this frame opens it.

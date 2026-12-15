@@ -13,6 +13,7 @@ pub(super) struct Composer<'a> {
     pub forced_image: bool,
     pub has_layer: bool,
     pub configured: bool,
+    pub restoring: bool,
     pub host: Option<&'a str>,
     pub note: Option<&'a str>,
 }
@@ -63,6 +64,7 @@ impl Composer<'_> {
             .horizontal(|ui| {
                 self.attachment(ui, chat);
                 let ready = slash::completions(&chat.draft).next().is_none()
+                    && !self.restoring
                     && self.configured
                     && (self.has_layer || self.forced_image || chat.include_image)
                     && chat.pending.is_none()

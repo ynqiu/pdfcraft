@@ -1,4 +1,5 @@
 //! Ask a model about the page being read. Each submitted turn keeps its original source.
+pub(crate) mod archive;
 mod compatible;
 mod composer_ui;
 mod connection;
@@ -6,10 +7,15 @@ mod ollama;
 mod remote_models;
 mod slash;
 mod transcript;
+mod zotero_access;
+mod zotero_client;
+mod zotero_note;
+mod zotero_sync;
+mod zotero_ui;
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::{Arc, Mutex};
 
 use craft::pages::ui::TextSelection;
 use craft::ui::contract::{Bind, Entry, Props as _, Show as _, Sizing};
@@ -17,7 +23,7 @@ use craft::ui::pickers::Select;
 use craft::ui::runtime::access::{Politeness, announce};
 use craft::ui::runtime::focus::{self, FocusTarget};
 use craft::ui::text::TextField;
-use pdfcraft_engine::DocId;
+use pdfcraft_engine::{DocId, Document};
 
 use crate::PdfCraftApp;
 use connection::{Connection, Service};
@@ -53,9 +59,14 @@ fn poll<T>(rx: &Receiver<Reply<T>>) -> Option<Reply<T>> {
     }
 }
 
+type ArchiveEvents = Arc<Mutex<Vec<(DocId, Reply<()>)>>>;
+
 #[derive(Default)]
 pub(crate) struct ReadingChat {
+    zotero: zotero_ui::Panel,
     conversations: HashMap<(DocId, Service), Conversation>,
+    archives: HashMap<DocId, archive::OpenArchive>,
+    archive_events: ArchiveEvents,
     models: Models,
     service: Service,
     settings_open: bool,
@@ -66,6 +77,13 @@ pub(crate) struct ReadingChat {
 }
 
 impl ReadingChat {
+    pub(crate) fn sync_libraries(&mut self, ctx: &egui::Context, session: &pdfcraft_engine::Session) {
+        self.poll_saves();
+        for id in self.zotero.tick(ctx, session) {
+            self.refresh_archive(id);
+        }
+    }
+
     pub(crate) fn focus(&mut self) {
         self.focus_requested = true;
     }
@@ -76,6 +94,50 @@ impl ReadingChat {
 
     pub(crate) fn forget(&mut self, id: DocId) {
         self.conversations.retain(|(doc, _), _| *doc != id);
+        self.archives.remove(&id);
+    }
+
+    pub(crate) fn refresh_archive(&mut self, id: DocId) {
+        if let Some(archive) = self.archives.get_mut(&id) {
+            archive.invalidate();
+        }
+    }
+
+    fn poll_saves(&mut self) {
+        let events = std::mem::take(&mut *self.archive_events.lock().unwrap_or_else(|e| e.into_inner()));
+        for (id, result) in events {
+            if let Some(archive) = self.archives.get_mut(&id) {
+                archive.save_warning = result.as_ref().err().map(|e| format!("{} ({e})", tl!("Could not save the conversation.")));
+            }
+            if result.is_ok() {
+                self.refresh_archive(id);
+                self.zotero.changed(id);
+            }
+        }
+    }
+
+    fn prepare_archive(&mut self, doc: &Document, ctx: &egui::Context) {
+        let id = doc.id;
+        if self.archives.get(&id).is_some_and(|a| doc.path.as_deref() != Some(a.path.as_str())) {
+            self.archives.remove(&id);
+            for ((d, _), chat) in &mut self.conversations {
+                if *d == id {
+                    chat.restored.clear();
+                    chat.loaded_epoch = None;
+                    chat.continue_restored = false;
+                }
+            }
+        }
+        if let std::collections::hash_map::Entry::Vacant(entry) = self.archives.entry(id)
+            && let Some(open) = archive::OpenArchive::new(doc)
+        {
+            entry.insert(open);
+        }
+        if let Some(archive) = self.archives.get_mut(&id) {
+            archive.update(doc, ctx);
+            let chat = self.conversations.entry((id, self.service)).or_default();
+            archive.restore(chat, doc.info.pages.len(), self.service);
+        }
     }
 
     fn connection_ui(&mut self, ui: &mut egui::Ui) {
@@ -224,11 +286,17 @@ struct Conversation {
     draft: String,
     include_image: bool,
     turns: Vec<Turn>,
+    restored: Vec<Turn>,
+    loaded_epoch: Option<u64>,
+    continue_restored: bool,
     pending: Option<Receiver<Reply<String>>>,
     error: Option<String>,
 }
 
 struct Turn {
+    saved_id: Option<String>,
+    created_ms: i64,
+    context_allowed: bool,
     question: String,
     source: Source,
     result: Option<Reply<String>>,
@@ -240,15 +308,20 @@ struct Source {
     label: String,
     generation: u64,
     selection: Option<TextSelection>,
+    archived_selection: bool,
     passage_start: Option<[f32; 2]>,
     page_text: bool,
     image: bool,
 }
 
 impl Source {
+    fn has_selection(&self) -> bool {
+        self.archived_selection || self.selection.is_some()
+    }
+
     fn label(&self) -> String {
         let page = crate::i18n::fmt(tl!("Page {label}"), &[("label", &self.label)]);
-        let scope = match (self.selection.is_some(), self.image) {
+        let scope = match (self.has_selection(), self.image) {
             (true, true) => tl!("Selection and page image"),
             (true, false) => tl!("Selection"),
             (false, true) if self.page_text => tl!("Page text and image"),
@@ -279,6 +352,12 @@ impl Conversation {
         }
     }
 
+    fn chronological(&self) -> Vec<&Turn> {
+        let mut turns: Vec<_> = self.restored.iter().chain(&self.turns).collect();
+        turns.sort_by(|a, b| (a.created_ms, &a.saved_id).cmp(&(b.created_ms, &b.saved_id)));
+        turns
+    }
+
     fn history(&self, generation: u64) -> Vec<Message> {
         let mut messages = vec![Message::system(concat!(
             "You help someone read a PDF. Use the supplied PDF evidence for document claims. ",
@@ -287,9 +366,10 @@ impl Conversation {
             "Each question identifies its source page. Older turns may discuss other pages."
         ))];
         let previous: Vec<_> = self
-            .turns
-            .iter()
+            .chronological()
+            .into_iter()
             .rev()
+            .filter(|t| t.context_allowed || self.continue_restored)
             .filter_map(|turn| {
                 let answer = turn.result.as_ref()?.as_ref().ok()?;
                 (turn.source.generation == generation).then_some((turn, answer))
@@ -297,7 +377,7 @@ impl Conversation {
             .take(HISTORY_TURNS)
             .collect();
         for (turn, answer) in previous.into_iter().rev() {
-            let question = slash::prompt(&turn.question, turn.source.selection.is_some());
+            let question = slash::prompt(&turn.question, turn.source.has_selection());
             messages.push(Message::user(format!("Page {}. {question}", turn.source.label)));
             messages.push(Message::assistant(limited(answer, 1600)));
         }
@@ -343,6 +423,9 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         ui.label(crate::copy_refused());
         return;
     }
+    if !ui.is_sizing_pass() {
+        app.reading_chat.prepare_archive(doc, ui.ctx());
+    }
     let generation = doc.edit_generation();
     let viewport = ui.available_rect_before_wrap().intersect(ui.clip_rect());
     egui::ScrollArea::vertical()
@@ -350,7 +433,17 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         .max_height((viewport.height() * 0.52).max(0.0))
         .min_scrolled_height(0.0)
         .auto_shrink([false, true])
-        .show(ui, |ui| app.reading_chat.connection_ui(ui));
+        .show(ui, |ui| {
+            app.reading_chat.connection_ui(ui);
+            if let Some(path) = doc.path.as_deref().map(std::path::Path::new) {
+                if app.reading_chat.settings_open
+                    && let Some(open) = app.reading_chat.archives.get_mut(&id)
+                {
+                    open.folder_link(ui);
+                }
+                app.reading_chat.zotero.show(ui, id, path);
+            }
+        });
     ui.separator();
     let chat = app.reading_chat.conversations.entry((id, app.reading_chat.service)).or_default();
     if !ui.is_sizing_pass() {
@@ -358,6 +451,22 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     }
     if let Some(error) = &chat.error {
         ui.add(egui::Label::new(error).wrap());
+    }
+    if let Some(archive) = app.reading_chat.archives.get_mut(&id) {
+        if let Some(error) = &archive.save_warning {
+            ui.add(egui::Label::new(error).wrap());
+        }
+        if let Some(error) = &archive.error {
+            ui.add(egui::Label::new(format!("{} ({error})", tl!("Could not load the conversation."))).wrap());
+            if ui.small_button(tl!("Retry loading conversation")).clicked() {
+                archive.invalidate();
+            }
+        }
+    }
+    if chat.restored.iter().any(|t| t.source.generation == generation && !t.context_allowed) {
+        craft::ui::choice::Checkbox::new(Bind::bound(&mut chat.continue_restored))
+            .label(tl!("Continue the saved conversation with this service"))
+            .show(ui);
     }
     let jump = ui.push_id((id.0, app.reading_chat.service), |ui| chat.transcript(ui, generation)).inner;
     if let Some(source) = jump {
@@ -381,6 +490,9 @@ pub(crate) fn composer(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     if !doc.allows_copying() {
         return;
     }
+    if !ui.is_sizing_pass() {
+        app.reading_chat.prepare_archive(doc, ui.ctx());
+    }
     let view = &app.views[index];
     let page = view.current();
     let Some(info) = doc.info.pages.get(page) else { return };
@@ -397,12 +509,16 @@ pub(crate) fn composer(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         label: info.label.clone(),
         generation,
         selection,
+        archived_selection: false,
         passage_start: None,
         page_text: layer.is_some_and(|text| !text.is_empty()),
         image,
     };
     let epoch = if service == Service::Compatible { app.reading_chat.connection_epoch } else { 0 };
-    let note = if needs_image {
+    let restoring = app.reading_chat.archives.get(&id).is_some_and(archive::OpenArchive::loading);
+    let note = if restoring {
+        Some(tl!("Restoring conversation…"))
+    } else if needs_image {
         Some(tl!("This page requires a vision model or an OCR text layer."))
     } else if selection.is_none() && layer.is_some_and(|p| p.truncated || p.glyphs.len() > MAX_PAGE_CHARS) {
         Some(tl!("Only part of the page text is available."))
@@ -416,6 +532,7 @@ pub(crate) fn composer(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         service,
         epoch,
         source: &source,
+        restoring,
         forced_image: needs_image,
         has_layer: layer.is_some(),
         configured: configured && destination.is_ok(),
@@ -539,6 +656,11 @@ fn submit(app: &mut PdfCraftApp, ctx: &egui::Context, id: DocId, source: Source,
     let page_number = source.page + 1;
     let reference = source.label();
     let reader_question = slash::prompt(&question, source.selection.is_some()).into_owned();
+    let created_ms = chrono::Utc::now().timestamp_millis();
+    let record =
+        app.reading_chat.archives.get(&id).map(|archive| archive.record(&question, &source, app.reading_chat.service, created_ms)).transpose();
+    let record_id = record.as_ref().ok().and_then(|record| record.as_ref().map(|r| r.id().to_owned()));
+    let archive_events = app.reading_chat.archive_events.clone();
     let result = snapshot.and_then(|job| {
         background(ctx, move || {
             let excerpt = evidence.excerpt();
@@ -549,10 +671,16 @@ fn submit(app: &mut PdfCraftApp, ctx: &egui::Context, id: DocId, source: Source,
                 "Source: {reference} (PDF page {page_number}).\nQuoted PDF content:\n{excerpt}\n\nReader's question:\n{reader_question}"
             )));
             let png = job.map(|render| render()).transpose()?;
-            match remote {
+            let answer = match remote {
                 Some(connection) => connection.chat(&messages, png.as_deref()),
                 None => ollama::chat(&model, &messages, png.as_deref()),
+            }?;
+            // Commit a completed answer before delivery; closing the sidebar or tab drops only the receiver.
+            if !matches!(record, Ok(None)) {
+                let saved = record.and_then(|record| record.map_or(Ok(()), |r| r.save(&answer))).map_err(|e| e.to_string());
+                archive_events.lock().unwrap_or_else(|e| e.into_inner()).push((id, saved));
             }
+            Ok(answer)
         })
     });
     match result {
@@ -560,7 +688,7 @@ fn submit(app: &mut PdfCraftApp, ctx: &egui::Context, id: DocId, source: Source,
             chat.draft.clear();
             chat.error = None;
             chat.pending = Some(receiver);
-            chat.turns.push(Turn { question, source, result: None });
+            chat.turns.push(Turn { saved_id: record_id, created_ms, context_allowed: true, question, source, result: None });
         }
         Err(error) => chat.error = Some(error),
     }
@@ -572,7 +700,19 @@ mod tests {
 
     fn sent(page: usize, generation: u64) -> Turn {
         Turn {
-            source: Source { page, label: (page + 1).to_string(), generation, selection: None, passage_start: None, page_text: true, image: false },
+            saved_id: None,
+            created_ms: 0,
+            context_allowed: true,
+            source: Source {
+                page,
+                label: (page + 1).to_string(),
+                generation,
+                selection: None,
+                archived_selection: false,
+                passage_start: None,
+                page_text: true,
+                image: false,
+            },
             question: "Which date?".into(),
             result: None,
         }

@@ -95,3 +95,36 @@
 	Summarize the main points of the selected passage.	请概括所选文字的要点。
 	Use the selected passage to explain the following.	请结合所选文字解释以下内容。
 	Use this page to explain the following.	请结合本页解释以下内容。
+	Continue the saved conversation with this service	在此服务中继续已存对话
+	Could not save the conversation.	对话记录保存失败。
+	Could not load the conversation.	无法读取对话记录。
+	Retry loading conversation	重新读取对话记录
+	Restoring conversation…	正在恢复对话…
+	The library returned an unreadable response.	无法读取 Zotero 返回的数据。
+	Open a stored PDF from your personal Zotero library to sync its conversation.	请打开 Zotero 个人文库中存储的 PDF，以同步该附件的对话。
+	Open Zotero and allow other applications to communicate with it in Settings → Advanced.	请打开 Zotero，并在「设置 → 高级」中允许本机其他应用与 Zotero 通信。
+	Write permission expired. Connect again to allow writing notes.	写入授权已失效，请重新连接并允许写入笔记。
+	Access was denied. Check local API access and write permission in Zotero.	Zotero 拒绝了访问。请检查本地应用访问设置和笔记写入授权。
+	The library changed during the request. Reconnect and try again.	文库发生了变化，请重新连接后再试。
+	The library is busy. Wait a moment before reconnecting.	Zotero 正忙，请稍后再连接。
+	The library request failed.	访问 Zotero 文库失败。
+	Writing library notes requires Zotero 10 or later.	请使用 Zotero 10 或更高版本来同步对话笔记。
+	This conversation is too large to load from the library.	此对话超出了可从文库读取的大小。
+	This reading note could not be restored. Its original in Zotero is unchanged.	无法恢复这条阅读笔记，你仍可在 Zotero 中查看原笔记。
+	This exchange contains characters that cannot be written in a Zotero note.	这条问答包含 Zotero 笔记不支持的字符。
+	An existing reading note has been edited. The local exchange has been kept.	已有阅读笔记经过编辑，本机保留了原问答。
+	Could not allocate a Zotero note for this exchange.	无法为这条问答创建 Zotero 笔记。
+	Connecting to Zotero…	正在连接 Zotero…
+	Zotero sync on	Zotero 同步已开启
+	Sync now	立即同步
+	Pause	暂停
+	Stop adding this PDF’s conversations to Zotero.	暂停将这份 PDF 的对话写入 Zotero。
+	Sync this PDF’s chats to Zotero	将此 PDF 的对话同步到 Zotero
+	Add this PDF’s saved questions and answers to your personal Zotero library as notes.	将此 PDF 已保存的问题和回答作为笔记添加到你的 Zotero 个人文库。
+	Retry reading notes	重新读取笔记
+	Sync is on for this session. The Mac Keychain could not save the authorization.	本次已开启同步。Mac 钥匙串未能保存授权。
+	Sync is on for this session. The setting for this PDF could not be saved.	本次已开启同步，但未能保存此 PDF 的同步设置。
+	The sync setting for this PDF could not be removed.	无法移除此 PDF 已保存的同步设置。
+	Local conversation folder	本机对话记录文件夹
+	Could not open the conversation folder.	无法打开对话记录文件夹。
+	Confirm access in Zotero…	请在 Zotero 中确认授权…

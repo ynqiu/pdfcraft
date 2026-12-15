@@ -57,6 +57,8 @@ unicode-bidi = "0.3"
 skrifa = "0.44"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Parse app-created reading notes without interpreting their markup as executable content.
+roxmltree = "0.21"
 # Blocking requests to Ollama and to a configured chat API. HTTPS uses the system trust store.
 ureq = { version = "3.5", default-features = false, features = ["rustls", "platform-verifier"] }
 url = "2.5"
@@ -71,6 +73,8 @@ getrandom = "0.4"
 arboard = { version = "3.6", default-features = false, features = ["image-data"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# Remember an explicitly granted local Zotero authorization in the macOS login Keychain.
+security-framework = "3.7"
 # Safe AppKit calls for drag coordinates and repairing an existing per-file PDFCraft binding.
 # The Objective-C wrappers and block support are already in the tree through arboard and rfd.
 objc2 = "0.6"
@@ -125,6 +129,4 @@ xattr = "1.6"
 # `Updater::ready_for_tests` (through the facade): an updater whose update has installed, for the
 # Restart to Update screen tests.
 craft-update = { workspace = true, features = ["screen-testing"] }
-
-[target.'cfg(target_os = "linux")'.dev-dependencies]
 tempfile = "3.27"

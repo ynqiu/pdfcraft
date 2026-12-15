@@ -9,7 +9,7 @@ use super::{Conversation, Source, Turn};
 
 impl Conversation {
     pub(super) fn transcript(&self, ui: &mut Ui, generation: u64) -> Option<Source> {
-        if self.turns.is_empty() {
+        if self.turns.is_empty() && self.restored.is_empty() {
             return None;
         }
         let height = ui.available_rect_before_wrap().intersect(ui.clip_rect()).height().max(0.0);
@@ -23,7 +23,7 @@ impl Conversation {
             .show(ui, |ui| {
                 Frame::new().inner_margin(Margin::symmetric(12, 10)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    for (i, turn) in self.turns.iter().enumerate() {
+                    for (i, turn) in self.chronological().into_iter().enumerate() {
                         if i > 0 {
                             ui.add_space(12.0);
                         }
@@ -113,9 +113,18 @@ mod tests {
     #[test]
     fn copying_a_reply_keeps_its_paragraphs_and_its_earlier_source_is_inactive() {
         let answer = "第一段。\n\nSecond paragraph.\nAnother line.";
-        let source = Source { page: 3, label: "iv".into(), generation: 1, selection: None, passage_start: None, page_text: true, image: false };
+        let source = Source {
+            page: 3,
+            label: "iv".into(),
+            generation: 1,
+            selection: None,
+            archived_selection: false,
+            passage_start: None,
+            page_text: true,
+            image: false,
+        };
         let page_link = source.label();
-        let turn = Turn { question: "Why?".into(), source, result: Some(Ok(answer.into())) };
+        let turn = Turn { saved_id: None, created_ms: 0, context_allowed: true, question: "Why?".into(), source, result: Some(Ok(answer.into())) };
         let generation = Rc::new(Cell::new(1));
         let revision = Rc::clone(&generation);
         let jumped = Rc::new(Cell::new(None));
