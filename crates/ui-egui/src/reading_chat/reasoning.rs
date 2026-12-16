@@ -1,7 +1,7 @@
 //! Model-specific reasoning overrides. An absent override leaves the provider's request untouched.
 use std::collections::BTreeMap;
 
-use super::{ReadingChat, Service, compatible};
+use super::{ReadingChat, Service, compatible, picker_rows};
 
 pub(super) type Preferences = BTreeMap<String, String>;
 
@@ -102,17 +102,21 @@ impl ReadingChat {
         let label = tl!("Reasoning effort");
         let mut change = None;
         let mut options = |ui: &mut egui::Ui| {
-            if ui.selectable_label(choice.is_empty(), default).clicked() {
-                change = Some(String::new());
-            }
-            if let Some(level) = suggested {
-                ui.weak(crate::i18n::fmt(tl!("Model recommendation: {level}"), &[("level", level)]));
-            }
-            for &level in &levels {
-                if ui.selectable_label(choice == level, level).clicked() {
-                    change = Some(level.to_owned());
+            // The composer also has a model catalog above this list. Keep both reachable in short windows.
+            let height = ui.ctx().content_rect().height() * if in_menu { 0.25 } else { 0.5 };
+            egui::ScrollArea::vertical().id_salt(("effort-levels", &key)).min_scrolled_height(height).max_height(height).show(ui, |ui| {
+                if picker_rows::model(ui, default, choice.is_empty()).clicked() {
+                    change = Some(String::new());
                 }
-            }
+                if let Some(level) = suggested {
+                    ui.weak(crate::i18n::fmt(tl!("Model recommendation: {level}"), &[("level", level)]));
+                }
+                for &level in &levels {
+                    if picker_rows::model(ui, level, choice == level).clicked() {
+                        change = Some(level.to_owned());
+                    }
+                }
+            });
             if let Some(hint) = hint {
                 ui.add(egui::Label::new(hint).wrap());
             }
@@ -124,13 +128,16 @@ impl ReadingChat {
         // egui menus share an active popup. Keep the effort options inside the model menu
         // so opening them doesn't replace the menu that owns the controls.
         let response = if in_menu {
-            egui::CollapsingHeader::new(text).id_salt("reading-effort-options").show(ui, &mut options).header_response
+            egui::CollapsingHeader::new(text).id_salt("reading-effort-options").show_unindented(ui, &mut options).header_response
         } else {
-            super::picker_rows::settings_dropdown(ui, label, text, options)
+            picker_rows::settings_dropdown(ui, label, text, options)
         }
         .accessible_name(label);
         ui.ctx().accesskit_node_builder(response.id, |node| node.set_value(current));
         if let Some(effort) = change {
+            if !in_menu {
+                response.request_focus();
+            }
             if effort.is_empty() {
                 self.efforts.remove(&key);
             } else {
@@ -140,5 +147,39 @@ impl ReadingChat {
                 self.finish_model_settings(ui.ctx());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use super::*;
+    use craft::ui::testing::Fixture;
+
+    #[test]
+    fn keyboard_navigation_scrolls_a_hidden_effort_into_view_before_selection() {
+        let mut chat = ReadingChat { service: Service::Compatible, settings_open: true, ..Default::default() };
+        chat.remote.model = "example".into();
+        let reading = Rc::new(RefCell::new(chat));
+        let panel = reading.clone();
+        let mut fixture = Fixture::new(move |ui| panel.borrow_mut().effort_menu(ui));
+        fixture.settle();
+        fixture.key(egui::Key::Tab, egui::Modifiers::NONE);
+        fixture.key(egui::Key::Enter, egui::Modifiers::NONE).settle();
+        let last_is_visible = |fixture: &mut Fixture| {
+            fixture.frame_clipped_shapes().iter().any(|(clip, shape)| {
+                matches!(shape, egui::Shape::Text(text) if text.galley.text() == "max" && clip.contains_rect(text.galley.rect.translate(text.pos.to_vec2())))
+            })
+        };
+        assert!(!last_is_visible(&mut fixture));
+        for _ in 0..=API_LEVELS.len() {
+            fixture.key(egui::Key::Tab, egui::Modifiers::NONE);
+        }
+        fixture.idle(30);
+        assert_eq!(fixture.tree().focused_key(), fixture.by_label("max").unwrap().node);
+        assert!(last_is_visible(&mut fixture));
+        fixture.key(egui::Key::Enter, egui::Modifiers::NONE);
+        assert_eq!(reading.borrow().selected_effort(), Some("max"));
     }
 }

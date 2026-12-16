@@ -20,6 +20,7 @@ mod request_images;
 #[cfg(test)]
 mod selection_tests;
 mod slash;
+pub(crate) mod text_zoom;
 mod transcript;
 mod zotero_access;
 mod zotero_client;
@@ -32,8 +33,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 
 use craft::pages::ui::TextSelection;
-use craft::ui::contract::{Bind, Entry, Props as _, Show as _, Sizing};
-use craft::ui::pickers::Select;
+use craft::ui::contract::{Bind, Props as _, Show as _, Sizing};
 use craft::ui::runtime::access::{Politeness, announce};
 use craft::ui::runtime::focus::{self, FocusTarget};
 use craft::ui::text::TextField;
@@ -94,6 +94,7 @@ pub(crate) struct ReadingChat {
     remote_models: remote_models::RemoteModels,
     focus_requested: bool,
     connection_epoch: u64,
+    pub(crate) text_zoom: text_zoom::Target,
 }
 
 impl ReadingChat {
@@ -218,16 +219,25 @@ impl ReadingChat {
         if !self.settings_open {
             return;
         }
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.service, Service::Local, tl!("Local Ollama"));
-            ui.selectable_value(&mut self.service, Service::Compatible, tl!("OpenAI-compatible"));
-            for service in [Service::Codex, Service::ClaudeCode, Service::OpenCode] {
-                if let Some(client) = self.harnesses.get(service)
-                    && (client.available() || self.service == service)
-                {
-                    ui.selectable_value(&mut self.service, service, client.name());
+        picker_rows::tab_frame(ui).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 1.0;
+                for service in [Service::Local, Service::Compatible, Service::Codex, Service::ClaudeCode, Service::OpenCode] {
+                    let label = match service {
+                        Service::Local => tl!("Local Ollama"),
+                        Service::Compatible => tl!("OpenAI-compatible"),
+                        _ => {
+                            let Some(client) = self.harnesses.get(service).filter(|client| client.available() || self.service == service) else {
+                                continue;
+                            };
+                            client.name()
+                        }
+                    };
+                    if picker_rows::tab(ui, label, self.service == service, None).clicked() {
+                        self.service = service;
+                    }
                 }
-            }
+            });
         });
         let picked = match self.service {
             Service::Local => self.models.show(ui),
@@ -322,15 +332,30 @@ impl Models {
         }
     }
 
+    fn choices(&self, ui: &mut egui::Ui, active: bool) -> Option<String> {
+        let mut picked = None;
+        picker_rows::catalog_scroll(ui, "picker-ollama").show(ui, |ui| {
+            for name in &self.names {
+                if picker_rows::model(ui, name, active && name == &self.selected).clicked() {
+                    picked = Some(name.clone());
+                }
+            }
+        });
+        picked
+    }
+
     fn show(&mut self, ui: &mut egui::Ui) -> bool {
-        let mut picked = false;
-        ui.label(tl!("Local model"));
+        let mut picked = None;
+        let label = tl!("Local model");
+        ui.label(label);
         ui.vertical(|ui| {
             if !self.names.is_empty() {
-                let entries: Vec<_> = self.names.iter().map(|model| Entry::new(model.clone(), model.clone())).collect();
-                let selection = Select::new(tl!("Local model"), Bind::bound(&mut self.selected), &entries).sizing(Sizing::FillWidth).show(ui);
-                picked = selection.events.committed().is_some();
-                self.user_selected |= picked;
+                picker_rows::settings_dropdown(ui, label, self.selected.clone(), |ui| {
+                    picked = self.choices(ui, true);
+                    if picked.is_some() {
+                        ui.close();
+                    }
+                });
             }
             if self.reply.is_some() {
                 ui.spinner();
@@ -344,7 +369,12 @@ impl Models {
         if self.names.is_empty() && self.reply.is_none() {
             ui.label(tl!("Start Ollama on this computer and install a chat model, then refresh the list."));
         }
-        picked
+        if let Some(model) = picked {
+            self.selected = model;
+            self.user_selected = true;
+            return true;
+        }
+        false
     }
 }
 
@@ -574,7 +604,8 @@ fn dock_content(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
 
 /// The dock reserves its footer before laying out the scrollable body.
 pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
-    dock_content(ui, |ui| show_body(app, ui));
+    app.reading_chat.text_zoom.body(ui);
+    text_zoom::scope(ui, |ui| dock_content(ui, |ui| show_body(app, ui)));
 }
 
 fn show_body(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
@@ -627,9 +658,7 @@ fn show_body(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         }
     }
     if chat.restored.iter().chain(&chat.turns).any(|t| t.source.generation == generation && !t.context_allowed) {
-        craft::ui::choice::Checkbox::new(Bind::bound(&mut chat.continue_restored))
-            .label(tl!("Continue the saved conversation with this service"))
-            .show(ui);
+        ui.checkbox(&mut chat.continue_restored, tl!("Continue the saved conversation with this service"));
     }
     let jump = ui.push_id((id.0, app.reading_chat.service), |ui| chat.transcript(ui, generation)).inner;
     if let Some(source) = jump {
@@ -648,7 +677,8 @@ fn show_body(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
 
 /// Input and Send live in the dock footer, independent of setting, reply and validation text heights.
 pub(crate) fn composer(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
-    dock_content(ui, |ui| show_composer(app, ui));
+    app.reading_chat.text_zoom.footer(ui);
+    text_zoom::scope(ui, |ui| dock_content(ui, |ui| show_composer(app, ui)));
 }
 
 fn show_composer(app: &mut PdfCraftApp, ui: &mut egui::Ui) {

@@ -1,6 +1,29 @@
 use craft::ui::{runtime::env::Env, style::rgba_color};
 use egui::{Response, Role, Sense, Stroke, StrokeKind, TextStyle, TextWrapMode, Ui, WidgetInfo, WidgetText, pos2, vec2};
 
+pub(super) fn tab_frame(ui: &Ui) -> egui::Frame {
+    let colors = Env::of(ui).tokens.color;
+    egui::Frame::new().fill(rgba_color(colors.state.hover)).corner_radius(9).inner_margin(3)
+}
+
+pub(super) fn tab(ui: &mut Ui, label: &str, selected: bool, width: Option<f32>) -> Response {
+    let env = Env::of(ui);
+    let colors = &env.tokens.color;
+    let ink = if selected { colors.text.normal } else { colors.text.muted };
+    let mut button = egui::Button::selectable(selected, egui::RichText::new(label).color(rgba_color(ink))).corner_radius(7).min_size(vec2(0.0, 25.0));
+    if selected {
+        button = button.fill(rgba_color(colors.surface.raised)).stroke(Stroke::new(1.0, rgba_color(colors.line.border)));
+    }
+    let response = match width {
+        Some(width) => ui.add_sized([width, 25.0], button.truncate()).on_hover_text(label),
+        None => ui.add(button),
+    };
+    if response.has_focus() {
+        ui.painter().rect_stroke(response.rect, 7, Stroke::new(env.tokens.stroke.focus, rgba_color(colors.line.focus)), StrokeKind::Inside);
+    }
+    response
+}
+
 pub(super) fn model(ui: &mut Ui, name: &str, selected: bool) -> Response {
     row(ui, name, Kind::Model(selected), TextWrapMode::Wrap)
 }
@@ -73,6 +96,9 @@ fn row(ui: &mut Ui, label: &str, kind: Kind, wrap: TextWrapMode) -> Response {
     let height = if wrap == TextWrapMode::Wrap { height.max(galley.size().y + 2.0 * tokens.space.pad.control) } else { height };
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if matches!(kind, Kind::Model(_)) && response.gained_focus() {
+        response.scroll_to_me(None);
+    }
     response.widget_info(|| match kind {
         Kind::Model(selected) => WidgetInfo::selected(Role::MenuItemRadio, ui.is_enabled(), selected, label),
         Kind::Submenu | Kind::Action => WidgetInfo::labeled(Role::MenuItem, ui.is_enabled(), label),

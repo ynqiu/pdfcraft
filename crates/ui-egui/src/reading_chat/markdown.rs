@@ -180,10 +180,11 @@ fn group_blocks(blocks: Vec<FBlock>) -> Vec<Block> {
 }
 
 pub(super) fn show(ui: &mut Ui, source: &str, measured: &mut Measurements, visible: Option<HistoryViewport<'_>>) {
+    let scale = super::text_zoom::scale(ui);
     let answer = ui.memory_mut(|memory| Arc::clone(memory.caches.cache::<FrameCache<Arc<Answer>, Parse>>().get(source)));
     match answer.as_ref() {
         Answer::Plain(plain) => {
-            let response = plain.show(ui, source);
+            let response = plain.show(ui, source, scale);
             if let Some(v) = visible {
                 v.item(1, 1).record(response.rect, ui.clip_rect());
             }
@@ -205,7 +206,7 @@ pub(super) fn show(ui: &mut Ui, source: &str, measured: &mut Measurements, visib
                         continue;
                     }
                 }
-                let rect = ui.push_id(index, |ui| show_block(ui, block, measured, index, visible)).response.rect;
+                let rect = ui.push_id(index, |ui| show_block(ui, block, measured, index, visible, scale)).response.rect;
                 if let Some(v) = visible
                     && !matches!(block, Block::Table(_))
                 {
@@ -222,9 +223,9 @@ pub(super) fn show(ui: &mut Ui, source: &str, measured: &mut Measurements, visib
     }
 }
 
-fn show_block(ui: &mut Ui, block: &Block, measured: &mut Measurements, index: usize, visible: Option<HistoryViewport<'_>>) {
+fn show_block(ui: &mut Ui, block: &Block, measured: &mut Measurements, index: usize, visible: Option<HistoryViewport<'_>>, scale: f32) {
     match block {
-        Block::Table(table) => table::show(ui, table, measured.tables.entry(index).or_default(), visible),
+        Block::Table(table) => table::show(ui, table, measured.tables.entry(index).or_default(), visible, scale),
         Block::Code(code) => {
             Frame::new().inner_margin(7).corner_radius(4).fill(ui.visuals().code_bg_color).show(ui, |ui| {
                 selectable_label(ui, Label::new(RichText::new(code).monospace()).wrap());
@@ -237,13 +238,13 @@ fn show_block(ui: &mut Ui, block: &Block, measured: &mut Measurements, index: us
                 ui.horizontal_top(|ui| {
                     ui.add_space((*indent as f32 * 12.).min(ui.available_width() * 0.25));
                     selectable_label(ui, Label::new(marker));
-                    ui.vertical(|ui| inlines(ui, p, false));
+                    ui.vertical(|ui| inlines(ui, p, false, scale));
                 });
             } else if p.kind == Kind::Quote {
-                let r = Frame::new().inner_margin(7).show(ui, |ui| inlines(ui, p, false)).response.rect;
+                let r = Frame::new().inner_margin(7).show(ui, |ui| inlines(ui, p, false, scale)).response.rect;
                 ui.painter().vline(r.left(), r.y_range(), Stroke::new(2.0, ui.visuals().weak_text_color()));
             } else {
-                inlines(ui, p, false);
+                inlines(ui, p, false, scale);
             }
         }
     }
@@ -268,7 +269,7 @@ fn list_marker(numbers: &mut Vec<Option<u32>>, list: Option<ListInfo>) -> Option
     Some((depth, marker))
 }
 
-fn inlines(ui: &mut Ui, paragraph: &Para, header: bool) {
+fn inlines(ui: &mut Ui, paragraph: &Para, header: bool, scale: f32) {
     #[cfg(test)]
     super::selection_tests::PARAGRAPH_LAYOUTS.with(|count| count.set(count.get() + 1));
     let heading = match paragraph.kind {
@@ -276,12 +277,13 @@ fn inlines(ui: &mut Ui, paragraph: &Para, header: bool) {
         Kind::Title => Some(1),
         _ => None,
     };
-    let size = match heading {
-        Some(1) => 21.0,
-        Some(2) => 19.0,
-        Some(_) => 17.0,
-        None => 15.0,
-    };
+    let size = scale
+        * match heading {
+            Some(1) => 21.0,
+            Some(2) => 19.0,
+            Some(_) => 17.0,
+            None => 15.0,
+        };
     let mixed_widgets = paragraph.inlines.iter().any(|i| match i {
         Inline::Text(_, fmt) => fmt.link.is_some(),
         Inline::Equation { .. } => true,
@@ -320,7 +322,7 @@ fn inlines(ui: &mut Ui, paragraph: &Para, header: bool) {
             };
             let style = TextFormat {
                 font_id: font,
-                line_height: Some(size + 7.0),
+                line_height: Some(size + 7.0 * scale),
                 color: ink,
                 italics: fmt.italic,
                 underline: if url.is_some() { Stroke::new(1.0, ink) } else { Stroke::NONE },

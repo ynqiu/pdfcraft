@@ -105,12 +105,16 @@ fn resolve_inputs(inputs: &TokenInputs) -> Arc<UiTokens> {
     let appearance =
         Appearance { mode: inputs.mode, contrast: inputs.contrast, size: inputs.density, text_size: inputs.text_size, reduced_motion: false };
     let themes = builtins();
-    if let Some(def) = &inputs.theme_def {
-        return Arc::new(UiTokens::of_theme(def, appearance, inputs.app.as_ref(), &inputs.sizes));
+    let theme = inputs.theme_def.as_deref().unwrap_or_else(|| {
+        [inputs.theme.as_str(), SUITE_DEFAULT].into_iter().find_map(|id| themes.iter().find(|theme| theme.id.as_str() == id)).unwrap_or(&themes[0])
+    });
+    let mut sizes = std::borrow::Cow::Borrowed(inputs.sizes.as_ref());
+    if inputs.text_zoom != 1.0 {
+        for factor in &mut sizes.to_mut().text_steps.factors {
+            *factor *= inputs.text_zoom;
+        }
     }
-    let theme: &ThemeDef =
-        [inputs.theme.as_str(), SUITE_DEFAULT].into_iter().find_map(|id| themes.iter().find(|theme| theme.id.as_str() == id)).unwrap_or(&themes[0]);
-    Arc::new(UiTokens::of_theme(theme, appearance, inputs.app.as_ref(), &inputs.sizes))
+    Arc::new(UiTokens::of_theme(theme, appearance, inputs.app.as_ref(), &sizes))
 }
 
 /// What the resolved root tokens depend on. The sizes are compared by identity, as `set_input` does.
@@ -123,6 +127,7 @@ pub(crate) struct TokenInputs {
     pub(super) contrast: Contrast,
     pub(super) density: Size,
     pub(super) text_size: TextSize,
+    pub(super) text_zoom: f32,
     /// The app whose `[apps.<id>]` theme pins apply over the chosen theme.
     pub(super) app: Option<AppId>,
 }
@@ -138,6 +143,7 @@ impl TokenInputs {
             contrast: resolved.contrast,
             density: root.density,
             text_size: root.text_size,
+            text_zoom: 1.0,
             app,
         }
     }
@@ -152,6 +158,7 @@ impl TokenInputs {
             && self.contrast == other.contrast
             && self.density == other.density
             && self.text_size == other.text_size
+            && self.text_zoom == other.text_zoom
             && self.app == other.app
     }
 
@@ -163,6 +170,7 @@ impl TokenInputs {
             && self.contrast == other.contrast
             && self.density == other.density
             && self.text_size == other.text_size
+            && self.text_zoom == other.text_zoom
             && self.app == other.app
     }
 }

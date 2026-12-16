@@ -168,3 +168,80 @@ fn selecting_an_answer_does_not_restart_dock_layout() {
     h.run_steps(12);
     assert_eq!(h.ctx.cumulative_pass_nr() - settled, 12, "keeping the selected answer visible should take one pass per frame");
 }
+
+#[test]
+fn zoom_shortcuts_resize_the_answer_or_the_pdf_in_the_active_region() {
+    use craft::keymap::{Chord, Key as NativeKey, Mods};
+    use craft::ui::runtime::commands::{FireSource, fire};
+    use craft::ui::runtime::windows::{KeyEquivalent, WindowHost};
+    use egui::Key;
+    use egui::accesskit::Role;
+
+    const ANSWER: &str = "Compare the signals.";
+    let mut h = reader();
+    craft::ui::testing::windows::set_os(&h.ctx, craft::host::target::Os::Mac);
+    let app = h.state_mut();
+    let (_, id) = app.active_ids().unwrap();
+    let mut turn = sent(0, app.session.get(id).unwrap().edit_generation());
+    turn.result = Some(Ok(ANSWER.into()));
+    app.reading_chat.conversations.entry((id, Service::Local)).or_default().turns.push(turn);
+    app.set_right(Some(RightPanel::ReadingChat));
+    h.run_steps(12);
+
+    let painted = |h: &Harness<'_, PdfCraftApp>, text: &str| {
+        h.output()
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(run) if run.galley.text() == text => Some(run.galley.rect.translate(run.pos.to_vec2())),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the reading assistant must draw {text:?} at the current scale"))
+    };
+    let before = painted(&h, ANSWER);
+    let pdf_zoom = h.state().views[0].zoom();
+    h.hover_at(before.center());
+    h.step();
+    h.key_press_modifiers(Modifiers::MAC_CMD | Modifiers::COMMAND, Key::Equals);
+    h.run_steps(4);
+    let enlarged = painted(&h, ANSWER);
+    assert!(enlarged.width() > before.width(), "typing ⌘= over the answer enlarges the rendered words");
+    assert_eq!(h.state().views[0].zoom(), pdf_zoom);
+
+    let question = h.get_by_role_and_label(Role::MultilineTextInput, "Question");
+    question.click();
+    h.run_steps(2);
+    h.event(Event::Text("a draft".into()));
+    h.run_steps(2);
+    h.remove_cursor();
+    h.step();
+    let draft_width = painted(&h, "a draft").width();
+    let host = WindowHost::of(&h.ctx);
+    host.key_equivalent(host.key_window(), KeyEquivalent::Tap(Chord::new(Mods::CMD, NativeKey::Minus)));
+    h.run_steps(4);
+    assert!(painted(&h, ANSWER).width() < enlarged.width());
+    assert!(painted(&h, "a draft").width() < draft_width, "the font in the focused editor follows the answer");
+    let question = h.get_by_role_and_label(Role::MultilineTextInput, "Question");
+    assert!(question.is_focused());
+    assert_eq!(question.value().as_deref(), Some("a draft"));
+    assert_eq!(h.state().views[0].zoom(), pdf_zoom);
+
+    // With a focused text field, AppKit's menu driver sends this key equivalent as a menu command.
+    let smaller = painted(&h, ANSWER).width();
+    fire(&h.ctx, "view.zoom.in".into(), FireSource::Menu);
+    h.run_steps(4);
+    let width = painted(&h, ANSWER).width();
+    assert!(width > smaller);
+    assert_eq!(h.state().views[0].zoom(), pdf_zoom);
+    let page = h.state().views[0].viewport_rect().center();
+    h.hover_at(page);
+    h.step();
+    h.drag_at(page);
+    h.step();
+    h.event(Event::PointerButton { pos: page, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    h.step();
+    h.key_press_modifiers(Modifiers::MAC_CMD | Modifiers::COMMAND, Key::Plus);
+    h.run_steps(4);
+    assert!(h.state().views[0].zoom() > pdf_zoom);
+    assert_eq!(painted(&h, ANSWER).width(), width, "a document zoom keeps the reading assistant at its chosen size");
+}

@@ -1,6 +1,4 @@
 //! Persistent message editor at the bottom of the reading assistant.
-use craft::ui::choice::Checkbox;
-use craft::ui::contract::{Bind, Props as _, Show as _};
 use craft::ui::runtime::env::Env;
 use craft::ui::style::rgba_color;
 use egui::{Align, Button, Frame, Label, Layout, Margin, RichText, Stroke, Ui, vec2};
@@ -30,18 +28,19 @@ impl Composer<'_> {
         let env = Env::of(ui);
         let colors = &env.tokens.color;
         let muted = rgba_color(colors.text.muted);
+        let scale = super::text_zoom::scale(ui);
         let searching = slash::search_query(&chat.draft).is_some();
         if searching {
-            ui.add(Label::new(RichText::new(tl!("Search papers on Crossref")).size(12.0).color(muted)).truncate());
+            ui.add(Label::new(RichText::new(tl!("Search papers on Crossref")).size(12.0 * scale).color(muted)).truncate());
         } else if chat.page_only {
             ui.horizontal(|ui| {
-                self.attachment(ui, chat);
+                self.attachment(ui, chat, scale);
                 let scope = self.source.label();
-                ui.add(Label::new(RichText::new(&scope).size(12.0).color(muted)).truncate()).on_hover_text(scope);
+                ui.add(Label::new(RichText::new(&scope).size(12.0 * scale).color(muted)).truncate()).on_hover_text(scope);
             });
         }
         if !searching && let Some(note) = self.note {
-            ui.add(Label::new(RichText::new(note).size(12.0)).wrap());
+            ui.add(Label::new(RichText::new(note).size(12.0 * scale)).wrap());
         }
         // Keep the command list next to the field and out of the empty transcript.
         let mut completion = None;
@@ -104,13 +103,15 @@ impl Composer<'_> {
             .horizontal(|ui| {
                 let search = slash::search_query(&chat.draft);
                 if search.is_none() {
-                    let scope = Checkbox::new(Bind::given(!chat.page_only))
-                        .label(tl!("Full document"))
-                        .tooltip(tl!("Clear to use the current page or the selected text."))
-                        .show(ui);
-                    if !ui.is_sizing_pass()
-                        && let Some(&full_document) = scope.events.landed()
-                    {
+                    let mut full_document = !chat.page_only;
+                    // Switching scope adds or removes the page controls above this card.
+                    // Keep keyboard focus on the checkbox as those widgets change position.
+                    let id = ui.make_persistent_id(("reading-scope", self.doc.0, self.service));
+                    let scope = ui
+                        .scope_builder(egui::UiBuilder::new().scope_id(id), |ui| ui.checkbox(&mut full_document, tl!("Full document")))
+                        .inner
+                        .on_hover_text(tl!("Clear to use the current page or the selected text."));
+                    if !ui.is_sizing_pass() && scope.changed() {
                         chat.page_only = !full_document;
                     }
                 }
@@ -143,20 +144,29 @@ impl Composer<'_> {
             && let Some(host) = self.host
         {
             let caption = crate::i18n::fmt(tl!("Send to {host}"), &[("host", host)]);
-            ui.add(Label::new(RichText::new(&caption).size(11.5).color(muted)).truncate()).on_hover_text(caption);
+            ui.add(Label::new(RichText::new(&caption).size(11.5 * scale).color(muted)).truncate()).on_hover_text(caption);
         }
         submit
     }
 
-    fn attachment(&self, ui: &mut Ui, chat: &mut Conversation) {
+    fn attachment(&self, ui: &mut Ui, chat: &mut Conversation, scale: f32) {
         let attached = self.forced_image || chat.include_image;
-        let mark = if attached { "✓" } else { "+" };
         let label = tl!("Attach image");
-        let button = Button::selectable(attached, RichText::new(format!("{mark}  {label}")).size(13.0))
+        let env = Env::of(ui);
+        let colors = &env.tokens.color;
+        let ink = rgba_color(if self.forced_image { colors.text.disabled } else { colors.text.normal });
+        let mut button = Button::selectable(attached, RichText::new(label).color(ink).size(13.0 * scale))
+            .right_text(RichText::new(if attached { "✓" } else { "+" }).color(ink))
             .min_size(vec2(0.0, 26.0))
             .stroke(Stroke::NONE)
             .corner_radius(8);
+        if attached {
+            button = button.fill(rgba_color(colors.state.stripe));
+        }
         let response = ui.add_enabled(!self.forced_image, button).accessible_name(label).on_hover_text(tl!("Include page image"));
+        if response.has_focus() {
+            ui.painter().rect_stroke(response.rect, 8, Stroke::new(env.tokens.stroke.focus, rgba_color(colors.line.focus)), egui::StrokeKind::Inside);
+        }
         if response.clicked() && !ui.is_sizing_pass() {
             chat.include_image = !attached;
         }

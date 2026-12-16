@@ -9,9 +9,9 @@ pub(super) struct Measurements {
     cells: Vec<Rect>,
 }
 
-pub(super) fn show(ui: &mut Ui, table: &FTable, measured: &mut Measurements, visible: Option<HistoryViewport<'_>>) {
+pub(super) fn show(ui: &mut Ui, table: &FTable, measured: &mut Measurements, visible: Option<HistoryViewport<'_>>, scale: f32) {
     let cols = table.rows.first().map_or(1, |r| r.len().max(1));
-    let col_width = (ui.available_width() / cols as f32 - ui.spacing().item_spacing.x).max(64.0);
+    let col_width = (ui.available_width() / cols as f32 - ui.spacing().item_spacing.x).max(64.0 * scale);
     if col_width != measured.col_width {
         measured.col_width = col_width;
         measured.cells.clear();
@@ -38,7 +38,7 @@ pub(super) fn show(ui: &mut Ui, table: &FTable, measured: &mut Measurements, vis
                         ui.set_width(col_width);
                         for block in &cell.blocks {
                             if let FBlock::Para(p) = block {
-                                super::inlines(ui, p, cell.header);
+                                super::inlines(ui, p, cell.header, scale);
                             }
                         }
                     });

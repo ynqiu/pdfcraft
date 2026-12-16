@@ -115,6 +115,8 @@ pub enum WheelScope {
 pub struct Overrides {
     /// The ambient control size.
     pub size: Option<ControlSize>,
+    /// Font scale relative to the active theme's text-size preference, local to this scope.
+    pub text_zoom: Option<f32>,
     /// Only `false` has an effect.
     pub enabled: Option<bool>,
     /// Only `true` has an effect.
@@ -151,6 +153,13 @@ impl Overrides {
     fn apply(self, ctx: &Context, scoped: &mut Scoped) {
         if let Some(size) = self.size {
             scoped.size = size;
+        }
+        if let Some(zoom) = self.text_zoom.filter(|zoom| zoom.is_finite() && *zoom > 0.0 && *zoom != scoped.token_inputs.text_zoom) {
+            let mut inputs = (*scoped.token_inputs).clone();
+            inputs.text_zoom = zoom;
+            let inherited = scoped.inherited_mut();
+            inherited.tokens = tokens_for(ctx, &inputs);
+            inherited.token_inputs = Arc::new(inputs);
         }
         if self.enabled == Some(false) {
             scoped.enabled = false;

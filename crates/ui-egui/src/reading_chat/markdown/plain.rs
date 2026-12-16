@@ -14,6 +14,7 @@ pub(super) struct PlainAnswer {
 #[derive(PartialEq)]
 struct Layout {
     width: f32,
+    text_scale: f32,
     ink: egui::Color32,
     fonts: egui::epaint::text::FontCacheRevision,
     pixels_per_point: f32,
@@ -23,13 +24,14 @@ struct Layout {
 }
 
 impl PlainAnswer {
-    pub(super) fn show(&self, ui: &mut Ui, source: &str) -> egui::Response {
-        super::selectable_label(ui, Label::new(self.galley(ui, source)))
+    pub(super) fn show(&self, ui: &mut Ui, source: &str, scale: f32) -> egui::Response {
+        super::selectable_label(ui, Label::new(self.galley(ui, source, scale)))
     }
 
-    fn galley(&self, ui: &Ui, source: &str) -> Arc<Galley> {
+    fn galley(&self, ui: &Ui, source: &str, scale: f32) -> Arc<Galley> {
         let layout = Layout {
             width: ui.available_width(),
+            text_scale: scale,
             ink: ui.visuals().text_color(),
             fonts: ui.fonts_mut(|fonts| fonts.cache_revision_and_mark_used()),
             pixels_per_point: ui.pixels_per_point(),
@@ -43,7 +45,7 @@ impl PlainAnswer {
         {
             return Arc::clone(galley);
         }
-        let mut job = answer_layout(source, layout.ink);
+        let mut job = answer_layout(source, layout.ink, scale);
         job.wrap.max_width = layout.width;
         job.language.clone_from(&layout.language);
         job.halign = layout.align;
@@ -56,9 +58,9 @@ impl PlainAnswer {
 
 /// Keep the original text in one selectable label. Blank lines separate paragraphs without
 /// taking a second full line of leading; single newlines still preserve lists and line breaks.
-fn answer_layout(answer: &str, ink: egui::Color32) -> LayoutJob {
-    let body = TextFormat { font_id: egui::FontId::proportional(15.0), color: ink, line_height: Some(23.0), ..Default::default() };
-    let paragraph_gap = TextFormat { line_height: Some(7.0), ..body.clone() };
+fn answer_layout(answer: &str, ink: egui::Color32, scale: f32) -> LayoutJob {
+    let body = TextFormat { font_id: egui::FontId::proportional(15.0 * scale), color: ink, line_height: Some(23.0 * scale), ..Default::default() };
+    let paragraph_gap = TextFormat { line_height: Some(7.0 * scale), ..body.clone() };
     let mut job = LayoutJob::default();
     for line in answer.split_inclusive('\n') {
         let format = if line.trim_end_matches(['\r', '\n']).is_empty() { &paragraph_gap } else { &body };
@@ -76,23 +78,26 @@ mod tests {
         let source = "一段中文。\n\nThe answer contains enough words to wrap differently across the two widths.\nفقرة قصيرة.";
         let plain = PlainAnswer::default();
         let ctx = craft::ui::testing::Frames::new().ctx;
-        let render = |width, ink, align| {
+        let render = |width, ink, align, scale| {
             let mut painted = None;
             let mut output = ctx.run_ui(Default::default(), |ui| {
                 ui.with_layout(egui::Layout::top_down(align), |ui| {
                     ui.set_width(width);
                     ui.visuals_mut().override_text_color = Some(ink);
-                    painted = Some(plain.galley(ui, source));
+                    painted = Some(plain.galley(ui, source, scale));
                 });
             });
             output.textures_delta.clear();
             painted.unwrap()
         };
-        let first = render(420., egui::Color32::BLACK, egui::Align::Min);
-        assert!(Arc::ptr_eq(&first, &render(420., egui::Color32::BLACK, egui::Align::Min)));
-        let narrow = render(110., egui::Color32::BLACK, egui::Align::Min);
+        let first = render(420., egui::Color32::BLACK, egui::Align::Min, 1.);
+        assert!(Arc::ptr_eq(&first, &render(420., egui::Color32::BLACK, egui::Align::Min, 1.)));
+        let enlarged = render(420., egui::Color32::BLACK, egui::Align::Min, 1.5);
+        assert!(enlarged.size().y > first.size().y);
+        assert!(Arc::ptr_eq(&enlarged, &render(420., egui::Color32::BLACK, egui::Align::Min, 1.5)));
+        let narrow = render(110., egui::Color32::BLACK, egui::Align::Min, 1.);
         assert!(narrow.rows.len() > first.rows.len());
-        let themed = render(110., egui::Color32::WHITE, egui::Align::Max);
+        let themed = render(110., egui::Color32::WHITE, egui::Align::Max, 1.);
         assert_eq!(themed.text(), source);
         assert_eq!(themed.job.halign, egui::Align::Max);
         assert!(themed.job.sections.iter().all(|s| s.format.color == egui::Color32::WHITE));
@@ -101,6 +106,6 @@ mod tests {
         let monospace = fonts.families[&egui::FontFamily::Monospace].clone();
         fonts.families.insert(egui::FontFamily::Proportional, monospace);
         ctx.set_fonts(fonts);
-        assert!(!Arc::ptr_eq(&themed, &render(110., egui::Color32::WHITE, egui::Align::Max)));
+        assert!(!Arc::ptr_eq(&themed, &render(110., egui::Color32::WHITE, egui::Align::Max, 1.)));
     }
 }

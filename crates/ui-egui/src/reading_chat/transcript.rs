@@ -18,6 +18,7 @@ pub(super) struct MeasuredRow {
 #[derive(PartialEq)]
 pub(super) struct TranscriptLayout {
     width: f32,
+    text_scale: f32,
     pixels_per_point: f32,
     fonts: egui::epaint::text::FontCacheRevision,
     style: std::sync::Arc<egui::Style>,
@@ -191,6 +192,7 @@ impl Conversation {
                     ui.set_width(ui.available_width());
                     let layout = TranscriptLayout {
                         width: ui.available_width(),
+                        text_scale: super::text_zoom::scale(ui),
                         pixels_per_point: ui.pixels_per_point(),
                         fonts: ui.fonts_mut(|fonts| fonts.cache_revision_and_mark_used()),
                         style: ui.style().clone(),
@@ -255,6 +257,7 @@ fn exchange(
 ) -> Option<Source> {
     // The question is shorter and set in from the reply column. The answer uses the full measure.
     let max_width = ui.available_width() * 0.89;
+    let scale = super::text_zoom::scale(ui);
     let rtl = ui.style().right_to_left;
     let trailing = if rtl { Align::Min } else { Align::Max };
     let leading = if rtl { Align::Max } else { Align::Min };
@@ -268,8 +271,10 @@ fn exchange(
                     }
                 });
             }
-            let question =
-                RichText::new(&turn.question).font(egui::FontId::proportional(14.0)).line_height(Some(20.0)).color(ui.visuals().text_color());
+            let question = RichText::new(&turn.question)
+                .font(egui::FontId::proportional(14.0 * scale))
+                .line_height(Some(20.0 * scale))
+                .color(ui.visuals().text_color());
             selectable_label(ui, Label::new(question).wrap().halign(leading));
         });
     });
@@ -302,18 +307,19 @@ fn exchange(
     let mut jump = None;
     let footer = ui.horizontal_wrapped(|ui| {
         let reference = turn.source.label();
+        let reference_font = egui::FontId::proportional(12.0 * scale);
         if search {
             ui.weak("Crossref");
         } else if turn.source.generation == generation && turn.source.document {
             ui.weak(reference);
         } else if turn.source.generation == generation {
-            if ui.link(RichText::new(reference).font(egui::FontId::proportional(12.0))).clicked() {
+            if ui.link(RichText::new(reference).font(reference_font)).clicked() {
                 jump = Some(turn.source.clone());
             }
         } else {
             ui.label(
                 RichText::new(format!("{reference} · {}", tl!("Earlier document revision")))
-                    .font(egui::FontId::proportional(12.0))
+                    .font(reference_font)
                     .color(ui.visuals().weak_text_color()),
             );
         }

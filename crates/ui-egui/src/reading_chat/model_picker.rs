@@ -5,7 +5,7 @@ use craft::behavior::IconId;
 use craft::theme::ControlSize;
 use craft::ui::buttons::IconButton;
 use craft::ui::contract::{Props as _, Show as _};
-use egui::{Button, Frame, Margin, Popup, PopupCloseBehavior, Response, RichText, Stroke, Ui, vec2};
+use egui::{Button, Frame, Margin, Popup, PopupCloseBehavior, Response, Stroke, Ui, vec2};
 
 use super::picker_rows;
 use craft::ui::{runtime::env::Env, style::rgba_color};
@@ -166,14 +166,7 @@ impl ReadingChat {
                 match self.picker.group {
                     Group::Ollama => {
                         self.models.update(ui.ctx());
-                        let mut selected = None;
-                        picker_rows::catalog_scroll(ui, "picker-ollama").show(ui, |ui| {
-                            for name in &self.models.names {
-                                if picker_rows::model(ui, name, self.service == Service::Local && name == &self.models.selected).clicked() {
-                                    selected = Some(name.clone());
-                                }
-                            }
-                        });
+                        let selected = self.models.choices(ui, self.service == Service::Local);
                         action = action.or_else(|| selected.map(|name| Action::Pick(Service::Local, name)));
                         if self.models.reply.is_some() {
                             ui.spinner();
@@ -281,23 +274,17 @@ impl ReadingChat {
     }
 
     fn picker_header(&mut self, ui: &mut Ui) -> Option<Action> {
-        let colors = Env::of(ui).tokens.color;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             let tab_width = ((ui.available_width() - 45.0) / 3.0).max(1.0);
-            Frame::new().fill(rgba_color(colors.state.hover)).corner_radius(9).inner_margin(3).show(ui, |ui| {
+            picker_rows::tab_frame(ui).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 1.0;
                     for (group, label) in
                         [(Group::Ollama, "Ollama"), (Group::Compatible, tl!("API service")), (Group::Harnesses, tl!("Local assistants"))]
                     {
                         let selected = self.picker.group == group || (group == Group::Harnesses && self.picker.group == Group::Codex);
-                        let ink = if selected { rgba_color(colors.text.normal) } else { rgba_color(colors.text.muted) };
-                        let mut tab = Button::selectable(selected, RichText::new(label).color(ink)).corner_radius(7).truncate();
-                        if selected {
-                            tab = tab.fill(rgba_color(colors.surface.raised)).stroke(Stroke::new(1.0, rgba_color(colors.line.border)));
-                        }
-                        if ui.add_sized([tab_width, 25.0], tab).on_hover_text(label).clicked() && self.picker.group != group {
+                        if picker_rows::tab(ui, label, selected, Some(tab_width)).clicked() && self.picker.group != group {
                             self.picker.group = group;
                             self.picker.request_catalog = group == Group::Compatible;
                             self.picker.focus_harness_navigation = false;
@@ -526,8 +513,16 @@ mod tests {
         assert_eq!(fixture.tree().value_of(model.node), Some("example-reasoner"));
         assert!(fixture.by_label("saved-custom-id").is_some());
         click(&mut fixture, tl!("Reasoning effort"));
+        let high = fixture.by_label("high").unwrap();
+        let model = fixture.by_label("Example Reasoner").unwrap();
+        assert_eq!(fixture.tree().role_of(high.node), fixture.tree().role_of(model.node));
+        assert!(high.rect.x_range().contains(model.rect.center().x), "an effort can be picked across the row, including past its text");
         click(&mut fixture, "high");
         assert_eq!(reading.borrow().selected_effort(), Some("high"));
+        let high = fixture.by_label("high").unwrap();
+        let default = fixture.by_label(tl!("Default")).unwrap();
+        assert_eq!(fixture.tree().toggled_of(high.node), fixture.tree().toggled_of(model.node));
+        assert_ne!(fixture.tree().toggled_of(high.node), fixture.tree().toggled_of(default.node));
         let effort = fixture.by_label(tl!("Reasoning effort")).expect("the effort choice keeps the model menu open");
         assert_eq!(fixture.tree().value_of(effort.node), Some("high"));
         click(&mut fixture, tl!("Back"));

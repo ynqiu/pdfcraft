@@ -147,6 +147,43 @@ fn reading_assistant_scope_switches_between_document_and_page_from_the_keyboard(
     assert!(h.query_by_role_and_label(Role::Button, "Attach image").is_none());
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn choosing_an_effort_from_settings_returns_focus_and_reopens_with_one_checked_option() {
+    let mut h = harness("reading_chat");
+    let lang = pdfcraft_ui_egui::i18n::Lang::EN;
+    open_provider_settings(&mut h, lang);
+    open_manual_model_id(&mut h, lang);
+    h.get_by_role_and_label(Role::TextInput, "Model ID").click();
+    h.run_steps(2);
+    h.event(egui::Event::Paste("example-model".into()));
+    h.run_steps(3);
+
+    let trigger = "Reasoning effort";
+    h.get_by_role_and_label(Role::Button, trigger).scroll_to_me();
+    h.run_steps(12);
+    h.get_by_role_and_label(Role::Button, trigger).click();
+    h.run_steps(4);
+    let level = h.get_by_role_and_label(Role::MenuItemRadio, "max");
+    assert_eq!(level.accesskit_node().toggled(), Some(Toggled::False));
+    level.scroll_to_me();
+    h.run_steps(12);
+    h.get_by_role_and_label(Role::MenuItemRadio, "max").focus();
+    h.run_steps(1);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+
+    assert!(h.query_by_role_and_label(Role::MenuItemRadio, "max").is_none());
+    let button = h.get_by_role_and_label(Role::Button, trigger);
+    assert!(button.is_focused());
+    assert_eq!(button.value().as_deref(), Some("max"));
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    let checked: Vec<_> = h.query_all_by_role(Role::MenuItemRadio).filter(|n| n.accesskit_node().toggled() == Some(Toggled::True)).collect();
+    assert_eq!(checked.len(), 1);
+    assert_eq!(checked[0].label().as_deref(), Some("max"));
+}
+
 /// One line per node that says something: layout containers are skipped (their children move up a
 /// level) and text runs repeat their label.
 fn describe(node: &Node<'_>, depth: usize, out: &mut String) {
