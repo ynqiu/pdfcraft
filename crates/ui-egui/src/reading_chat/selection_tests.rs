@@ -226,12 +226,19 @@ fn zoom_shortcuts_resize_the_answer_or_the_pdf_in_the_active_region() {
     assert_eq!(question.value().as_deref(), Some("a draft"));
     assert_eq!(h.state().views[0].zoom(), pdf_zoom);
 
-    // With a focused text field, AppKit's menu driver sends this key equivalent as a menu command.
     let smaller = painted(&h, ANSWER).width();
+    host.key_equivalent(host.key_window(), KeyEquivalent::Tap(Chord::new(Mods::CMD, NativeKey::Equals)));
+    h.run_steps(4);
+    let native_equals = painted(&h, ANSWER).width();
+    assert!(native_equals > smaller, "the unshifted ⌘= key equivalent enlarges the focused assistant");
+    assert!(h.get_by_role_and_label(Role::MultilineTextInput, "Question").is_focused());
+    assert_eq!(h.state().views[0].zoom(), pdf_zoom);
+
+    // With a focused text field, AppKit's menu driver can also relay the shortcut as a menu command.
     fire(&h.ctx, "view.zoom.in", FireSource::Menu);
     h.run_steps(4);
     let width = painted(&h, ANSWER).width();
-    assert!(width > smaller);
+    assert!(width > native_equals);
     assert_eq!(h.state().views[0].zoom(), pdf_zoom);
     let page = h.state().views[0].viewport_rect().center();
     h.hover_at(page);

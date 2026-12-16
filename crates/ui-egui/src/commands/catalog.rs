@@ -119,6 +119,7 @@ fn second_chords(id: &str) -> Vec<Chord> {
     let alt = Mods { alt: true, ..Mods::default() };
     let cmd = Mods { cmd: true, ..Mods::default() };
     match id {
+        "view.zoom.in" => vec![Chord::new(cmd, Key::Equals)],
         "view.previous_view" => vec![Chord::new(alt, Key::Left)],
         "view.next_view" => vec![Chord::new(alt, Key::Right)],
         "view.previous_page" => vec![Chord::new(cmd, Key::PageUp)],
