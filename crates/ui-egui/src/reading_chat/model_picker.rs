@@ -1,7 +1,14 @@
 //! Switch the unsent question's destination without moving conversation history.
 use std::collections::HashMap;
 
-use egui::{Button, Popup, PopupCloseBehavior, Response, Ui};
+use craft::behavior::IconId;
+use craft::theme::ControlSize;
+use craft::ui::buttons::IconButton;
+use craft::ui::contract::{Props as _, Show as _};
+use egui::{Button, Frame, Margin, Popup, PopupCloseBehavior, Response, RichText, Stroke, Ui, vec2};
+
+use super::picker_rows;
+use craft::ui::{runtime::env::Env, style::rgba_color};
 
 use super::{Conversation, DocId, PastedImage, Politeness, ReadingChat, Service, announce};
 
@@ -73,18 +80,37 @@ impl Conversation {
 }
 
 pub(super) fn trigger(ui: &mut Ui, model: &str, enabled: bool) -> Response {
-    let name = format!("{model} ▾");
-    let width = (ui.painter().layout_no_wrap(name.clone(), egui::TextStyle::Button.resolve(ui.style()), ui.visuals().text_color()).size().x
-        + 2.0 * ui.spacing().button_padding.x)
-        .min(155.0)
-        .min(ui.available_width().max(0.0));
+    let colors = Env::of(ui).tokens.color;
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let mut job = egui::text::LayoutJob::simple_singleline(model.into(), font, egui::Color32::PLACEHOLDER);
+    job.wrap = egui::text::TextWrapping::truncate_at_width((ui.available_width().min(192.0) - 30.0).max(1.0));
+    let galley = ui.painter().layout_job(job);
+    let width = (galley.size().x + 30.0).min(ui.available_width().max(0.0));
+    let height = ui.spacing().interact_size.y.max(26.0);
     let response = ui
-        .add_enabled_ui(enabled, |ui| ui.add_sized([width, ui.spacing().interact_size.y], Button::new(name).frame_when_inactive(false).truncate()))
+        .add_enabled_ui(enabled, |ui| ui.add_sized([width, height], Button::new("").corner_radius(8).frame_when_inactive(false)))
         .inner
-        .accessible_name(tl!("Switch model"))
-        .on_hover_text(format!("{model} · {}", tl!("Switch model")));
-    ui.ctx().accesskit_node_builder(response.id, |node| node.set_value(model));
-    response
+        .accessible_name(tl!("Switch model"));
+    let rect = response.rect;
+    let opened = Popup::is_id_open(ui.ctx(), Popup::default_response_id(&response));
+    let color = if !enabled {
+        ui.visuals().weak_text_color()
+    } else if opened || response.hovered() {
+        rgba_color(colors.text.normal)
+    } else {
+        rgba_color(colors.text.muted)
+    };
+    let painter = ui.painter_at(rect);
+    painter.galley(egui::pos2(rect.left() + 8.0, rect.center().y - galley.size().y / 2.0), galley, color);
+    let center = egui::pos2(rect.right() - 10.0, rect.center().y);
+    let dy = if opened { -1.7 } else { 1.7 };
+    painter.add(egui::Shape::line(vec![center + vec2(-3.4, -dy), center + vec2(0.0, dy), center + vec2(3.4, -dy)], Stroke::new(1.35, color)));
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_value(model);
+        node.set_has_popup(egui::accesskit::HasPopup::Menu);
+        node.set_expanded(opened);
+    });
+    response.on_hover_text(format!("{model} · {}", tl!("Switch model")))
 }
 
 enum Action {
@@ -111,45 +137,47 @@ impl ReadingChat {
             self.picker.group = self.service.into();
             self.picker.request_catalog = self.service == Service::Compatible;
         }
-        let outer_width = panel_width.min(trigger.ctx.content_rect().width()).min(480.0);
-        let popup =
-            Popup::menu(trigger).align(egui::emath::RectAlign::TOP_END).width(outer_width).close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+        let outer_width = (panel_width - 10.0).clamp(264.0, 318.0).min((trigger.ctx.content_rect().width() - 12.0).max(1.0));
+        let colors = Env::of_root(&trigger.ctx).tokens.color;
+        let frame = Frame::popup(&trigger.ctx.global_style())
+            .inner_margin(Margin::same(7))
+            .corner_radius(13)
+            .fill(rgba_color(colors.surface.raised))
+            .stroke(Stroke::new(1.0, rgba_color(colors.line.border)));
+        let popup = Popup::menu(trigger)
+            .align(egui::emath::RectAlign::TOP_END)
+            .width(outer_width)
+            .frame(frame)
+            .gap(5.0)
+            .accessible_name(tl!("Switch model"))
+            .close_behavior(PopupCloseBehavior::CloseOnClickOutside);
         let Some(action) = popup
             .show(|ui| {
                 // The popup Area uses its default width only for the first layout proposal.
                 // Fix the content width too, so a short tab cannot shrink the whole menu.
-                let frame = egui::Frame::popup(ui.style());
                 ui.set_width((outer_width - frame.total_margin().sum().x).max(1.0));
-                let mut action = None;
-                ui.horizontal_wrapped(|ui| {
-                    for (group, label) in
-                        [(Group::Ollama, "Ollama"), (Group::Compatible, tl!("OpenAI-compatible")), (Group::Harnesses, tl!("Local assistants"))]
-                    {
-                        if ui.selectable_value(&mut self.picker.group, group, label).clicked() {
-                            self.picker.request_catalog = group == Group::Compatible;
-                        }
-                    }
-                });
-                ui.separator();
+                ui.spacing_mut().item_spacing.y = 3.0;
+                let mut action = self.picker_header(ui);
+                ui.add_space(2.0);
                 match self.picker.group {
                     Group::Ollama => {
                         self.models.update(ui.ctx());
                         let mut selected = None;
                         egui::ScrollArea::vertical().id_salt("picker-ollama").max_height(160.0).show(ui, |ui| {
                             for name in &self.models.names {
-                                if choice(ui, self.service == Service::Local && name == &self.models.selected, name) {
+                                if picker_rows::model(ui, name, self.service == Service::Local && name == &self.models.selected).clicked() {
                                     selected = Some(name.clone());
                                 }
                             }
                         });
-                        action = selected.map(|name| Action::Pick(Service::Local, name));
+                        action = action.or_else(|| selected.map(|name| Action::Pick(Service::Local, name)));
                         if self.models.reply.is_some() {
                             ui.spinner();
                         } else {
                             if self.models.names.is_empty() {
                                 ui.weak(tl!("Start Ollama on this computer and install a chat model, then refresh the list."));
                             }
-                            if ui.small_button(tl!("Refresh models")).clicked() {
+                            if picker_rows::action(ui, tl!("Refresh models")).clicked() {
                                 self.models.refresh(ui.ctx());
                             }
                         }
@@ -157,38 +185,26 @@ impl ReadingChat {
                     Group::Compatible => {
                         self.update_model_key(ui.ctx(), true);
                         let model = self.remote.model();
-                        let valid = self.remote.host().is_ok();
-                        if valid && !model.is_empty() && !self.remote_models.listed(model) && choice(ui, self.service == Service::Compatible, model) {
-                            action = Some(Action::Pick(Service::Compatible, model.to_owned()));
-                        }
-                        let mut selected = if self.service == Service::Compatible { model.to_owned() } else { String::new() };
                         if self.memory.loading() {
                             ui.spinner();
                         } else {
                             let configured =
                                 !model.is_empty() || !self.remote.key.is_empty() || self.remote.url != super::model_settings::DEFAULT_BASE_URL;
                             let fetch = std::mem::take(&mut self.picker.request_catalog) && configured;
-                            if self.remote_models.picker(ui, &self.remote.url, &self.remote.key, fetch, &mut selected) {
+                            if let Some(selected) =
+                                self.remote_models.picker(ui, &self.remote.url, &self.remote.key, fetch, model, self.service == Service::Compatible)
+                            {
                                 action = Some(Action::Pick(Service::Compatible, selected));
                             }
                         }
                     }
-                    Group::Harnesses => action = self.harness_choices(ui),
+                    Group::Harnesses => action = action.or_else(|| self.harness_choices(ui)),
                 }
-                ui.separator();
-                if self.conversations.get(&(id, self.service)).is_some_and(|chat| !chat.saved_drafts.is_empty())
-                    && ui.button(tl!("Switch to saved draft")).clicked()
-                {
-                    action = Some(Action::Resume);
-                }
-                if ui.button(tl!("Model settings")).clicked() {
-                    let service = match self.picker.group {
-                        Group::Ollama => Service::Local,
-                        Group::Compatible => Service::Compatible,
-                        Group::Harnesses if self.harnesses.get(self.service).is_some() => self.service,
-                        Group::Harnesses => Service::Codex,
-                    };
-                    action = Some(Action::Settings(service));
+                if self.conversations.get(&(id, self.service)).is_some_and(|chat| !chat.saved_drafts.is_empty()) {
+                    ui.separator();
+                    if picker_rows::action(ui, tl!("Switch to saved draft")).clicked() {
+                        action = Some(Action::Resume);
+                    }
                 }
                 if action.is_some() {
                     ui.close();
@@ -221,6 +237,7 @@ impl ReadingChat {
                     }
                 }
                 self.finish_model_settings();
+                self.focus_requested = true;
                 announce(&trigger.ctx, self.picker_label().to_owned(), Politeness::Polite);
             }
             Action::Settings(service) => {
@@ -235,6 +252,45 @@ impl ReadingChat {
                 self.focus_requested = true;
             }
         }
+    }
+
+    fn picker_header(&mut self, ui: &mut Ui) -> Option<Action> {
+        let colors = Env::of(ui).tokens.color;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let tab_width = ((ui.available_width() - 45.0) / 3.0).max(1.0);
+            Frame::new().fill(rgba_color(colors.state.hover)).corner_radius(9).inner_margin(3).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 1.0;
+                    for (group, label) in
+                        [(Group::Ollama, "Ollama"), (Group::Compatible, tl!("API service")), (Group::Harnesses, tl!("Local assistants"))]
+                    {
+                        let selected = self.picker.group == group;
+                        let ink = if selected { rgba_color(colors.text.normal) } else { rgba_color(colors.text.muted) };
+                        let mut tab = Button::selectable(selected, RichText::new(label).color(ink)).corner_radius(7).truncate();
+                        if selected {
+                            tab = tab.fill(rgba_color(colors.surface.raised)).stroke(Stroke::new(1.0, rgba_color(colors.line.border)));
+                        }
+                        if ui.add_sized([tab_width, 25.0], tab).on_hover_text(label).clicked() && self.picker.group != group {
+                            self.picker.group = group;
+                            self.picker.request_catalog = group == Group::Compatible;
+                        }
+                    }
+                });
+            });
+            let settings = IconButton::new(IconId::new("settings")).size(ControlSize::Sm).label(tl!("Model settings")).show(ui);
+            if !settings.response.on_hover_text(tl!("Model settings")).clicked() {
+                return None;
+            }
+            let service = match self.picker.group {
+                Group::Ollama => Service::Local,
+                Group::Compatible => Service::Compatible,
+                Group::Harnesses if self.harnesses.get(self.service).is_some() => self.service,
+                Group::Harnesses => Service::Codex,
+            };
+            Some(Action::Settings(service))
+        })
+        .inner
     }
 
     fn move_draft(&mut self, id: DocId, destination: Service) {
@@ -279,34 +335,26 @@ impl ReadingChat {
             };
             if let Some(default) = default {
                 let label = format!("{name} · {default}");
-                if choice(ui, active && (model.is_empty() || model == default), &label) {
+                if picker_rows::model(ui, &label, active && (model.is_empty() || model == default)).clicked() {
                     action = Some(Action::Pick(service, String::new()));
                 }
             }
             if let Some(saved) = configured.filter(|id| default != Some(id.as_str())) {
-                if choice(ui, active && model == saved, &format!("{name} · {saved}")) {
+                if picker_rows::model(ui, &format!("{name} · {saved}"), active && model == saved).clicked() {
                     action = Some(Action::Pick(service, saved.clone()));
                 }
-            } else if default.is_none() && ui.button(format!("{name} · {}", tl!("Set model…"))).clicked() {
+            } else if default.is_none() && picker_rows::action(ui, &format!("{name} · {}", tl!("Set model…"))).clicked() {
                 action = Some(Action::Settings(service));
             }
         }
         if !found {
             ui.weak(tl!("No supported local assistants found."));
         }
-        if ui.small_button(tl!("Check again")).clicked() {
+        if picker_rows::action(ui, tl!("Check again")).clicked() {
             self.harnesses.recheck();
         }
         action
     }
-}
-
-fn choice(ui: &mut Ui, selected: bool, label: &str) -> bool {
-    let visible = if selected { format!("✓  {label}") } else { label.to_owned() };
-    ui.add(Button::selectable(selected, visible).min_size(egui::vec2(ui.available_width(), ui.spacing().interact_size.y)).wrap())
-        .accessible_name(label)
-        .on_hover_text(label)
-        .clicked()
 }
 
 #[cfg(test)]
@@ -329,7 +377,7 @@ mod tests {
         fixture.click(&opener);
         fixture.settle();
         let local = fixture.by_label("Ollama").unwrap().rect;
-        let remote = fixture.by_label(tl!("OpenAI-compatible")).unwrap().rect;
+        let remote = fixture.by_label(tl!("API service")).unwrap().rect;
         let assistants = fixture.by_label(tl!("Local assistants")).unwrap().rect;
         let model = fixture.by_label("a-model-with-a-longer-display-name").unwrap().rect;
         assert!(local.right() <= remote.left() && remote.right() <= assistants.left());

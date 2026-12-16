@@ -62,6 +62,8 @@
 	Connection failed. Check the provider address, network and TLS certificate.	连接失败。请检查服务地址、网络和 TLS 证书。
 	Local Ollama	本地 Ollama
 	OpenAI-compatible	OpenAI 兼容服务
+	API service	API 服务
+	Connect a provider in Model settings.	可在「模型设置」中连接服务。
 	Send to {host}	发送至 {host}
 	Connection settings	连接设置
 	Base URL	服务地址（Base URL）

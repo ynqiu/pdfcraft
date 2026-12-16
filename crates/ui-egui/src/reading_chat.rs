@@ -13,6 +13,7 @@ mod model_picker;
 mod model_settings;
 mod ollama;
 mod paper_search;
+mod picker_rows;
 mod remote_models;
 mod request_images;
 mod slash;
