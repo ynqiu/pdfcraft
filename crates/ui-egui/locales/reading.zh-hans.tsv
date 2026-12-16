@@ -241,3 +241,7 @@
 	Invalid reasoning effort. Choose another level in Model settings.	推理强度无效，请在「模型设置」中选择其他档位。
 	Choose a thinking level supported by the selected Ollama model.	请选择当前 Ollama 模型支持的推理档位。
 	API model	API 模型
+@id	printPanel.duplex	双面打印
+@id	printPanel.oneSided	单面打印
+@id	printPanel.longEdge	沿长边翻转
+@id	printPanel.shortEdge	沿短边翻转
