@@ -6,6 +6,9 @@ pub use craft_print::{
     lpstat_command, parse_lpoptions, parse_lpstat, parse_lpstat_e, parse_ppd, parse_windows_printers, ppd_text, printers_parsed,
 };
 
+mod attention;
+pub use attention::{PrinterAttention, printer_attention};
+
 #[cfg(any(windows, test))]
 mod windows_duplex;
 

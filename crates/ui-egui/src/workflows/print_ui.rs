@@ -73,6 +73,13 @@ pub fn system_two_sided() -> TwoSidedSource {
 #[cfg(not(target_arch = "wasm32"))]
 type PaperInfo = (Vec<spool::Paper>, Option<spool::Paper>);
 
+#[derive(Default)]
+struct PrintReceipt {
+    message: String,
+    /// A device alert and the paper this job requested, captured at submission time.
+    attention: Option<(spool::PrinterAttention, String)>,
+}
+
 /// A print job being spooled: the ticket its queue entry has, where it goes, and the sheets the
 /// spooler has so far.
 #[cfg(not(target_arch = "wasm32"))]
@@ -102,7 +109,7 @@ pub(crate) struct PrintTasks {
     two_sided: JobQueue<String, Option<bool>>,
     /// The jobs being spooled, by ticket.
     #[cfg(not(target_arch = "wasm32"))]
-    jobs: JobQueue<u64, Result<String, String>>,
+    jobs: JobQueue<u64, Result<PrintReceipt, String>>,
     /// The jobs being spooled, oldest first.
     #[cfg(not(target_arch = "wasm32"))]
     running: Vec<RunningPrint>,
@@ -514,10 +521,28 @@ impl PdfCraftApp {
     }
 
     /// Report the outcome of a finished print job to the user.
-    fn report_print_job(&mut self, printer: &str, result: Result<String, String>) {
+    fn report_print_job(&mut self, printer: &str, result: Result<PrintReceipt, String>) {
         match result {
-            Ok(msg) if msg.is_empty() => self.notify(crate::i18n::fmt(tl!("Sent to {printer}"), &[("printer", printer)])),
-            Ok(msg) => self.notify(crate::i18n::fmt(tl!("Sent to {printer}: {msg}"), &[("printer", printer), ("msg", &msg)])),
+            Ok(receipt) => {
+                let mut message = if receipt.message.is_empty() {
+                    crate::i18n::fmt(tl!("Sent to {printer}"), &[("printer", printer)])
+                } else {
+                    crate::i18n::fmt(tl!("Sent to {printer}: {msg}"), &[("printer", printer), ("msg", &receipt.message)])
+                };
+                if let Some((reason, paper)) = receipt.attention {
+                    let advice = match reason {
+                        spool::PrinterAttention::NeedsPaper => {
+                            crate::i18n::fmt(tl!("The printer needs paper. Check that {paper} is loaded in the selected tray."), &[("paper", &paper)])
+                        }
+                        spool::PrinterAttention::PaperJam => tl!("The printer reports a paper jam. Clear the jam to continue printing.").to_owned(),
+                        spool::PrinterAttention::Offline => tl!("The printer is offline. Check its power and connection.").to_owned(),
+                        spool::PrinterAttention::Paused => tl!("The print queue is paused. Resume it in Print Center when ready.").to_owned(),
+                    };
+                    message.push('\n');
+                    message.push_str(&advice);
+                }
+                self.notify(message);
+            }
             Err(e) => self.notify_error(e),
         }
     }
@@ -590,6 +615,7 @@ impl PdfCraftApp {
         let progress = count.clone();
         let wake = self.print_tasks.wake.clone();
         let spooler = self.spooler.clone();
+        let paper = self.print_draft.paper_name();
         self.print_tasks.jobs.submit(ticket, Priority::VISIBLE, move |_| {
             pdfcraft_engine::guard(|| {
                 // On Windows grayscale makes the pages grey (#5806) and large pictures become tiles
@@ -598,14 +624,17 @@ impl PdfCraftApp {
                 // drivers print them as they are.
                 let flatten = job.printer.as_deref().is_some_and(spool::gdi_driver);
                 let bytes = pdfcraft_engine::spooler::spooler_copy(bytes, &mut job, flatten);
-                match &spooler {
+                let message = match &spooler {
                     Some(submit) => submit(&bytes, &job),
                     None => spool::submit_with_progress(&bytes, &job, &mut |sent, sheets| {
                         progress.set(sent, sheets);
                         wake.wake();
                     })
                     .map_err(|e| e.to_string()),
-                }
+                }?;
+                let attention =
+                    if spooler.is_none() { job.printer.as_deref().and_then(spool::printer_attention).map(|reason| (reason, paper)) } else { None };
+                Ok(PrintReceipt { message, attention })
             })
             .unwrap_or_else(|_| Err("the print job stopped unexpectedly".into()))
         });
@@ -618,7 +647,7 @@ impl PdfCraftApp {
     #[cfg(target_arch = "wasm32")]
     fn send_to_printer(&mut self, printer: String, bytes: Vec<u8>, job: spool::Job) -> Result<PrintStart, String> {
         let msg = spool::submit(&bytes, &job).map_err(|e| e.to_string())?;
-        self.report_print_job(&printer, Ok(msg));
+        self.report_print_job(&printer, Ok(PrintReceipt { message: msg, attention: None }));
         Ok(PrintStart::Sent)
     }
 
@@ -983,7 +1012,7 @@ mod tests {
 
         let before = outcomes(&mut app).len();
         count.set(3, 3);
-        app.print_tasks.jobs.submit(0, Priority::VISIBLE, |_| Ok(String::new()));
+        app.print_tasks.jobs.submit(0, Priority::VISIBLE, |_| Ok(PrintReceipt::default()));
         jobs.run_all();
         app.poll_print();
         assert!(card(&mut app).is_none() && app.print_tasks.running.is_empty());
@@ -1000,6 +1029,16 @@ mod tests {
         let posted = outcomes(&mut app);
         assert_eq!(posted.len(), before + 2, "the refusal is one more notice");
         assert!(posted.last().is_some_and(|m| m.contains("refused")), "{posted:?}");
+
+        // The spooler accepted the PDF but the printer needs paper. Keep the receipt and
+        // identify the stock to load so the user can act on the existing job.
+        app.report_print_job(
+            "Office",
+            Ok(PrintReceipt { message: "Office-32".into(), attention: Some((spool::PrinterAttention::NeedsPaper, "A4".into())) }),
+        );
+        let posted = outcomes(&mut app);
+        assert_eq!(posted.len(), before + 3);
+        assert!(posted.last().is_some_and(|m| m.contains("Office-32") && m.contains("A4")), "{posted:?}");
     }
 
     /// Issue #1308: Current page is the page on screen, even when a later page is labelled with
