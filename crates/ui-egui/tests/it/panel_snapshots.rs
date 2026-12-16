@@ -245,8 +245,11 @@ fn open_provider_settings(h: &mut Harness<'static, PdfCraftApp>, lang: pdfcraft_
 fn open_manual_model_id(h: &mut Harness<'static, PdfCraftApp>, lang: pdfcraft_ui_egui::i18n::Lang) {
     use pdfcraft_ui_egui::i18n::tr;
     if h.query_by_role_and_label(Role::TextInput, tr(lang, "Model ID")).is_none() {
-        h.get_by_label(tr(lang, "Enter a model ID manually")).click();
-        h.run_steps(4);
+        let manual = tr(lang, "Enter a model ID manually");
+        h.get_by_label(manual).scroll_to_me();
+        h.run_steps(12);
+        h.get_by_label(manual).click();
+        h.run_steps(12);
     }
 }
 
@@ -388,6 +391,8 @@ fn reading_assistant_paste_from_a_menu_and_a_keyboard_stays_in_the_focused_input
         (Role::TextInput, "Model ID", "example-model", true),
         (Role::MultilineTextInput, "Question", "Explain this page", false),
     ] {
+        h.get_by_role_and_label(role, label).scroll_to_me();
+        h.run_steps(12);
         h.get_by_role_and_label(role, label).click();
         h.run_steps(2);
         h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
@@ -420,6 +425,8 @@ fn a_pasted_screenshot_appears_only_in_the_focused_question_and_leaves_the_docum
     let remove = "Remove screenshot";
     open_provider_settings(&mut h, pdfcraft_ui_egui::i18n::Lang::EN);
     open_manual_model_id(&mut h, pdfcraft_ui_egui::i18n::Lang::EN);
+    h.get_by_role_and_label(Role::TextInput, "Model ID").scroll_to_me();
+    h.run_steps(12);
     h.get_by_role_and_label(Role::TextInput, "Model ID").click();
     h.run_steps(2);
     h.event(egui::Event::PasteImage(Arc::clone(&pixels)));
@@ -615,6 +622,8 @@ mod reading_layout {
         h.run_steps(30);
         let url_after = h.query_by_role_and_label(Role::TextInput, url).map(|n| n.rect());
         assert!(url_after.is_none_or(|r| r.top() < url_before.top() - 5.0), "settings must scroll: {url_before:?} to {url_after:?}");
+        h.get_by_role_and_label(Role::Button, tr(lang, "API model")).scroll_to_me();
+        h.run_steps(20);
         let picker = h.get_by_role_and_label(Role::Button, tr(lang, "API model")).rect();
         let dock = panel(&h, tr(lang, "Reading assistant")).rect();
         assert!(dock.contains_rect(picker) && picker.bottom() <= question.top(), "the model picker is reachable above the composer: {picker:?}");

@@ -15,12 +15,10 @@ TabPanel "Reading assistant"
   Label = "API key (optional)"
   PasswordInput "API key (optional)"
   PasswordInput
-  Label = "Model ID"
-  TextInput "Model ID"
-  TextInput
-  Button "Fetch available models"
-  Label = "Click Done to remember this connection. On macOS, this also saves the API key in the Keychain. Clear the key and click Done to forget it."
-  ScrollBar
+  Label = "API model"
+  Button "API model" = "Choose model"
+  DisclosureTriangle "Enter a model ID manually"
+  Label = "Choosing a model or clicking Done saves this connection. On macOS the API key is stored in Keychain. To remove it, clear the key and click Done."
   Group "Actions"
     MultilineTextInput "Question"
     MultilineTextInput
