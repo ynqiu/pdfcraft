@@ -39,7 +39,7 @@ pub(super) fn scope(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
         |set| set.text_zoom = Some(factor),
         |ui| {
             if factor != 1.0 {
-                let id = ui.id().with("reader-fonts");
+                let id = ui.scope_id().with("reader-fonts");
                 let base = ui.style().clone();
                 let scaled = ui.data_mut(|data| {
                     let cache = data.get_temp_mut_or_default::<Option<Styles>>(id);

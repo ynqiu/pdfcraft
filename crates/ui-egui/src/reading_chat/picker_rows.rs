@@ -46,6 +46,33 @@ pub(super) fn catalog_scroll(ui: &Ui, salt: &'static str) -> egui::ScrollArea {
     egui::ScrollArea::vertical().id_salt(salt).min_scrolled_height(height).max_height(height)
 }
 
+pub(super) fn catalog(ui: &mut Ui, salt: &'static str, names: &[impl AsRef<str>], selected: Option<&str>) -> Option<String> {
+    let scroll = catalog_scroll(ui, salt);
+    let mut picked = None;
+    if names.len() <= 32 {
+        scroll.show(ui, |ui| {
+            for name in names {
+                let name = name.as_ref();
+                if model(ui, name, selected == Some(name)).clicked() {
+                    picked = Some(name.to_owned());
+                }
+            }
+        });
+    } else {
+        // Long catalogs render only the visible rows. Short and filtered lists can wrap long names.
+        let height = single_line_height(ui);
+        scroll.show_rows(ui, height, names.len(), |ui, range| {
+            for name in &names[range] {
+                let name = name.as_ref();
+                if model_single_line(ui, name, selected == Some(name)).clicked() {
+                    picked = Some(name.to_owned());
+                }
+            }
+        });
+    }
+    picked
+}
+
 /// A menu whose contents can grow after an asynchronous model lookup finishes.
 pub(super) fn settings_dropdown(ui: &mut Ui, label: &str, text: String, options: impl FnOnce(&mut Ui)) -> Response {
     let width = ui.available_width();

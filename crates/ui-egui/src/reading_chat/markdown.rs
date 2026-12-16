@@ -357,6 +357,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reader_text_zoom_resizes_headings_links_equations_tables_and_code_together() {
+        use crate::reading_chat::text_zoom;
+        use craft::ui::testing::Fixture;
+        use std::{cell::RefCell, rc::Rc};
+
+        let source = "## Result\n\nSee [evidence](https://example.org).\n\n$$x^2$$\n\n| Case |\n| --- |\n| Alpha |\n\n```text\ntrace\n```";
+        let target = Rc::new(RefCell::new(text_zoom::Target::default()));
+        let panel = target.clone();
+        let mut measured = Measurements::default();
+        let mut fixture = Fixture::new(move |ui| {
+            panel.borrow_mut().body(ui);
+            text_zoom::scope(ui, |ui| show(ui, source, &mut measured, None));
+        });
+        fixture.settle();
+        let sizes = |fixture: &mut Fixture| {
+            let shapes = fixture.frame_shapes();
+            ["Result", "evidence", "x", "2", "Alpha", "trace"].map(|label| {
+                shapes
+                    .iter()
+                    .find_map(|s| match s {
+                        egui::Shape::Text(text) if text.galley.text() == label => Some(text.galley.job.sections[0].format.font_id.size),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("missing rendered text: {label}"))
+            })
+        };
+        let before = sizes(&mut fixture);
+        fixture.frame(vec![egui::Event::PointerMoved(fixture.shown().center())]);
+        assert!(target.borrow().take_command(fixture.ctx(), true));
+        fixture.settle();
+        let after = sizes(&mut fixture);
+        assert!(after.into_iter().zip(before).all(|(new, old)| new > old));
+    }
+
+    #[test]
     fn cjk_labels_with_punctuation_and_stray_spaces_do_not_capture_adjacent_emphasis_or_code() {
         let markdown = "**对照室： ** 共记录 17 株兰花。两组采用**相同的计数方法**，可以直接比较。\n\n**观察：**记录。\n\n`**代码： **`\n\n```text\n**示例： **\n```\n\n\\*\\*原样：\\*\\*";
         let answer = Parse.compute(markdown);

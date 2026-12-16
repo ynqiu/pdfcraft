@@ -74,7 +74,7 @@ impl RemoteModels {
             manual.into_iter().chain(ids.iter().map(String::as_str)).filter(|id| query.is_empty() || id.to_lowercase().contains(&query)).collect();
         if !models.is_empty() {
             let selected = service_selected.then_some(configured_model);
-            if let Some(chosen) = picker_choices(ui, &models, selected) {
+            if let Some(chosen) = picker_rows::catalog(ui, "picker-remote-models", &models, selected) {
                 self.picker_filter.clear();
                 return Some(chosen);
             }
@@ -165,32 +165,6 @@ fn picker_controls(ui: &mut egui::Ui, filter: &mut String, refresh: &str, enable
             .clicked()
     })
     .inner
-}
-
-fn picker_choices(ui: &mut egui::Ui, models: &[&str], selected: Option<&str>) -> Option<String> {
-    let scroll = picker_rows::catalog_scroll(ui, "picker-remote-models");
-    let mut picked = None;
-    if models.len() <= 32 {
-        scroll.show(ui, |ui| {
-            for &id in models {
-                if picker_rows::model(ui, id, selected == Some(id)).clicked() {
-                    picked = Some(id.to_owned());
-                }
-            }
-        });
-    } else {
-        // Large provider catalogs stay virtualized. Filtering down to a few models also
-        // restores wrapping for long, similar names even in a narrow popover.
-        let height = picker_rows::single_line_height(ui);
-        scroll.show_rows(ui, height, models.len(), |ui, range| {
-            for &id in &models[range] {
-                if picker_rows::model_single_line(ui, id, selected == Some(id)).clicked() {
-                    picked = Some(id.to_owned());
-                }
-            }
-        });
-    }
-    picked
 }
 
 #[cfg(test)]

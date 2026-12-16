@@ -333,15 +333,7 @@ impl Models {
     }
 
     fn choices(&self, ui: &mut egui::Ui, active: bool) -> Option<String> {
-        let mut picked = None;
-        picker_rows::catalog_scroll(ui, "picker-ollama").show(ui, |ui| {
-            for name in &self.names {
-                if picker_rows::model(ui, name, active && name == &self.selected).clicked() {
-                    picked = Some(name.clone());
-                }
-            }
-        });
-        picked
+        picker_rows::catalog(ui, "picker-ollama", &self.names, active.then_some(self.selected.as_str()))
     }
 
     fn show(&mut self, ui: &mut egui::Ui) -> bool {
