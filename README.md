@@ -16,7 +16,7 @@
 
 ## Mac 阅读与 AI 对话
 
-Apple 芯片（M 系列）的 Mac 可以直接[下载 PdfCraft AI 安装包](https://github.com/ynqiu/pdfcraft/raw/refs/heads/codex/downloads-macos/PdfCraft-AI-macOS-arm64.dmg)。打开 DMG，将 **PdfCraft AI** 拖入「应用程序」即可安装。[安装说明与校验文件](https://github.com/ynqiu/pdfcraft/tree/codex/downloads-macos)
+Apple 芯片（M 系列）的 Mac 可以直接[下载最新版 PdfCraft AI 安装包](https://github.com/ynqiu/pdfcraft/releases/latest/download/PdfCraft-AI-macOS-arm64.dmg)。打开 DMG，将 **PdfCraft AI** 拖入「应用程序」即可安装。[版本说明与 SHA-256 校验文件](https://github.com/ynqiu/pdfcraft/releases/latest)
 
 这个分支基于 [storytold/pdfcraft](https://github.com/storytold/pdfcraft)，沿用它的 PDF 阅读、编辑和保存功能。打开 PDF 后，按 **⌥⌘I** 打开右侧阅读助手。输入框左下角默认勾选「全文」，会按页码把整份 PDF 的可提取文字发给所选模型。取消勾选即可询问当前页，也可以先选中文字，只讨论选区。扫描页可先做 OCR，或取消「全文」后附上当前页图像。按 **Return** 发送，**Shift+Return** 换行。单页回答下方的页码可以带你回到提问的位置。
 
