@@ -364,7 +364,7 @@ struct PastedImage {
 }
 
 struct Turn {
-    measured_row: std::cell::Cell<Option<transcript::MeasuredRow>>,
+    measured_row: std::cell::RefCell<Option<transcript::MeasuredRow>>,
     saved_id: Option<String>,
     created_ms: i64,
     context_allowed: bool,
@@ -715,7 +715,7 @@ fn show_composer(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
             layer.cloned().map_or(Evidence::Image, Evidence::Page)
         };
         submit(app, ui.ctx(), id, source, evidence);
-    } else {
+    } else if !ui.is_sizing_pass() {
         app.reading_chat.model_popup(id, &model_button, panel_width);
     }
 }
@@ -779,17 +779,19 @@ fn question_field(
     let width = ui.available_width();
     let height = field.measure_in(ui, craft::behavior::Proposal::Width(width)).y;
     let (_, bounds) = ui.allocate_space(egui::vec2(width, height));
+    // The dock needs only the field's measured bounds in its hidden layout pass.
+    if ui.is_sizing_pass() {
+        return QuestionEdit { focused: false, submit: false };
+    }
     let clip = ui.clip_rect();
     ui.shrink_clip_rect(bounds.shrink2(egui::vec2(4.0, 2.5)));
     let input = field.show_at(ui, bounds);
     ui.set_clip_rect(clip);
-    if !ui.is_sizing_pass() {
-        image_paste::remember_field(ui, input.response.id, input.response.rect, doc, service, epoch);
-    }
-    if !ui.is_sizing_pass() && std::mem::take(request_focus) {
+    image_paste::remember_field(ui, input.response.id, input.response.rect, doc, service, epoch);
+    if std::mem::take(request_focus) {
         focus::request(ui.ctx(), FocusTarget::Id(input.response.id));
     }
-    let focused = !ui.is_sizing_pass() && focus::is_focused(ui.ctx(), input.response.id);
+    let focused = focus::is_focused(ui.ctx(), input.response.id);
     // The IME has already filtered Return that confirms marked text. Use the modifiers at
     // keydown even if Command was released before this frame drew.
     let enter = focused

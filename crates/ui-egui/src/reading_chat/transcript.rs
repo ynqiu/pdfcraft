@@ -7,10 +7,11 @@ use egui::{Align, Frame, Label, Layout, Margin, RichText, Ui};
 use super::{Conversation, Source, Turn};
 
 /// Offscreen rows must occupy exactly the space their widgets used at this width.
-#[derive(Clone, Copy)]
+#[derive(Default)]
 pub(super) struct MeasuredRow {
     size: egui::Vec2,
     focus: Option<egui::Id>,
+    blocks: super::markdown::Measurements,
 }
 
 #[derive(PartialEq)]
@@ -58,7 +59,7 @@ impl Conversation {
                     if self.transcript_layout.as_ref() != Some(&layout) {
                         self.transcript_layout = Some(layout);
                         for turn in self.restored.iter().chain(&self.turns) {
-                            turn.measured_row.set(None);
+                            turn.measured_row.take();
                         }
                     }
                     let viewport = ui.clip_rect();
@@ -78,16 +79,18 @@ impl Conversation {
                         if i > 0 {
                             ui.add_space(12.0);
                         }
-                        if let Some(row) = turn.measured_row.get() {
+                        let mut measured = turn.measured_row.borrow_mut();
+                        let has_focus = focused.is_some() && focused == measured.as_ref().and_then(|r| r.focus);
+                        let cull = !has_focus && !keyboard_access && !keep_selection;
+                        if let Some(row) = measured.as_ref() {
                             let top = ui.next_widget_position().y;
-                            let offscreen = top > visible.bottom() || top + row.size.y < visible.top();
-                            let has_focus = focused.is_some() && focused == row.focus;
-                            if offscreen && !has_focus && !keyboard_access && !keep_selection {
+                            if cull && (top > visible.bottom() || top + row.size.y < visible.top()) {
                                 ui.allocate_space(row.size);
                                 continue;
                             }
                         }
-                        let row = ui.push_id(i, |ui| exchange(ui, turn, generation));
+                        let cache = measured.get_or_insert_with(MeasuredRow::default);
+                        let row = ui.push_id(i, |ui| exchange(ui, turn, generation, &mut cache.blocks, cull.then_some(visible)));
                         if let Some(source) = row.inner {
                             jump = Some(source);
                         }
@@ -95,10 +98,12 @@ impl Conversation {
                         // retain immutable content, and restored records get fresh measurements.
                         if turn.result.is_some() {
                             let rect = row.response.rect;
-                            let focus = ui
+                            cache.focus = ui
                                 .memory(|m| m.focused())
                                 .filter(|id| ui.ctx().read_response(*id).is_some_and(|r| r.layer_id == ui.layer_id() && rect.intersects(r.rect)));
-                            turn.measured_row.set(Some(MeasuredRow { size: rect.size(), focus }));
+                            cache.size = rect.size();
+                        } else {
+                            *measured = None;
                         }
                     }
                 });
@@ -107,7 +112,7 @@ impl Conversation {
     }
 }
 
-fn exchange(ui: &mut Ui, turn: &Turn, generation: u64) -> Option<Source> {
+fn exchange(ui: &mut Ui, turn: &Turn, generation: u64, blocks: &mut super::markdown::Measurements, visible: Option<egui::Rect>) -> Option<Source> {
     // The question is shorter and set in from the reply column. The answer uses the full measure.
     let max_width = ui.available_width() * 0.89;
     let rtl = ui.style().right_to_left;
@@ -142,7 +147,7 @@ fn exchange(ui: &mut Ui, turn: &Turn, generation: u64) -> Option<Source> {
             ui.label(RichText::new(status).color(ui.visuals().weak_text_color()));
         }
         Some(Ok(answer)) => {
-            super::markdown::show(ui, answer);
+            super::markdown::show(ui, answer, blocks, visible);
         }
         Some(Err(error)) => {
             ui.add(Label::new(RichText::new(error).color(ui.visuals().error_fg_color)).wrap().selectable(true));
@@ -218,10 +223,10 @@ mod tests {
         fixture.room(egui::vec2(380.0, 260.0)).idle(5);
         assert!(fixture.by_label(&last_link).is_some());
         assert!(fixture.by_label(&first_link).is_none(), "offscreen links should not require a widget every frame");
-        let wide = chat.borrow().turns[0].measured_row.get().unwrap().size.y;
+        let wide = chat.borrow().turns[0].measured_row.borrow().as_ref().unwrap().size.y;
 
         fixture.room(egui::vec2(165.0, 260.0)).idle(5);
-        assert!(chat.borrow().turns[0].measured_row.get().unwrap().size.y > wide, "a width change must remeasure unseen replies");
+        assert!(chat.borrow().turns[0].measured_row.borrow().as_ref().unwrap().size.y > wide, "a width change must remeasure unseen replies");
         chat.borrow_mut().turns.last_mut().unwrap().result = Some(Ok("The final answer.".repeat(150)));
         fixture.idle(4);
         assert!(fixture.by_label(&last_link).is_some(), "following the bottom must survive the pending answer growing");
@@ -240,6 +245,74 @@ mod tests {
         fixture.frame_through(events).idle(30);
         assert!(fixture.by_label(&first_link).is_some(), "scrolling back instantiates the source link");
         assert!(fixture.by_label(&last_link).is_none());
+    }
+
+    #[test]
+    fn long_markdown_keeps_list_numbers_code_and_links_while_scrolling() {
+        let mut answer = String::from("[Start of report](https://example.org/start)\n\n");
+        for i in 1..=32 {
+            answer.push_str(&format!("1. Observation **{i}**\n   1. Detail A\n   2. Detail B\n"));
+        }
+        answer.push_str("\n```text\nfirst line\nsecond line\n```\n\n[End of report](https://example.org/end)");
+        let turn = Turn {
+            measured_row: Default::default(),
+            saved_id: None,
+            created_ms: 0,
+            context_allowed: true,
+            question: "What changed?".into(),
+            previews: vec![],
+            source: Source {
+                page: 0,
+                label: "1".into(),
+                generation: 1,
+                document: false,
+                selection: None,
+                archived_selection: false,
+                passage_start: None,
+                page_text: true,
+                image: false,
+            },
+            result: Some(Ok(answer.clone())),
+        };
+        let mut chat = Conversation { turns: vec![turn], ..Default::default() };
+        let mut fixture = Fixture::new(move |ui| {
+            let _outside = ui.button("Outside the history");
+            chat.transcript(ui, 1);
+        });
+        fixture.room(egui::vec2(380.0, 290.0)).idle(5);
+        assert!(fixture.by_label("End of report").is_some());
+        assert!(fixture.by_label("Start of report").is_none());
+        let drawn =
+            |fixture: &mut Fixture, text: &str| fixture.frame_shapes().iter().any(|s| matches!(s, egui::Shape::Text(t) if t.galley.text() == text));
+        assert!(drawn(&mut fixture, "32."), "the outer list retains its numbering past skipped entries");
+        assert!(drawn(&mut fixture, "2."), "the inner list restarts at each outer item");
+        assert!(drawn(&mut fixture, "first line\nsecond line"), "the code fence remains one selectable block");
+
+        let end_link = fixture.by_label("End of report").unwrap();
+        let end = end_link.center();
+        fixture.frame(vec![egui::Event::PointerMoved(end)]);
+        let end_id = fixture.ctx().interaction_snapshot(|i| i.hovered.iter().copied().find(|id| id.value() == end_link.node.raw())).unwrap();
+        let copy = fixture.by_label(tl!("Copy answer")).unwrap();
+        fixture.press(&copy).release(&copy);
+        assert!(fixture.copied().contains(&answer));
+
+        fixture
+            .frame_through(vec![
+                egui::Event::PointerMoved(end),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, 20000.0),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: egui::Modifiers::NONE,
+                    source: egui::MouseWheelSource::Wheel,
+                },
+            ])
+            .idle(30);
+        let start = fixture.by_label("Start of report").unwrap().center();
+        let outside = fixture.by_label("Outside the history").unwrap().center();
+        fixture.drag_hold_at(outside, start - outside);
+        assert!(fixture.ctx().widget_rect_last_pass(end_id).is_none(), "dragging from outside must leave the distant link uninstantiated");
+        fixture.release_at(start);
     }
 
     #[test]

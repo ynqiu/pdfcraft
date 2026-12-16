@@ -11,7 +11,19 @@ struct Parse;
 
 enum Answer {
     Plain,
-    Markdown(Vec<FBlock>),
+    Markdown { blocks: Vec<Block>, fingerprint: u64 },
+}
+
+enum Block {
+    Paragraph(Box<Para>, Option<(usize, String)>),
+    Table(FTable),
+    Code(String),
+}
+
+#[derive(Default)]
+pub(super) struct Measurements {
+    fingerprint: Option<u64>,
+    sizes: Vec<egui::Vec2>,
 }
 
 impl ComputerMut<&str, Arc<Answer>> for Parse {
@@ -33,7 +45,7 @@ impl ComputerMut<&str, Arc<Answer>> for Parse {
             .filter_map(|i| if let Inline::Text(s, _) = i { Some(s) } else { None })
             .flat_map(|s| s.split_whitespace())
             .eq(source.split_whitespace());
-        Arc::new(if plain { Answer::Plain } else { Answer::Markdown(flow.blocks) })
+        Arc::new(if plain { Answer::Plain } else { Answer::Markdown { blocks: group_blocks(flow.blocks), fingerprint: egui::util::hash(source) } })
     }
 }
 
@@ -120,56 +132,92 @@ fn strip_boundaries(blocks: &mut [FBlock], marker: char) {
     }
 }
 
-pub(super) fn show(ui: &mut Ui, source: &str) {
+// Assign list numbers and join code lines once so every display block can be drawn independently.
+fn group_blocks(blocks: Vec<FBlock>) -> Vec<Block> {
+    let mut numbers = Vec::new();
+    let mut blocks = blocks.into_iter().peekable();
+    let mut grouped = Vec::new();
+    while let Some(block) = blocks.next() {
+        grouped.push(match block {
+            FBlock::Table(table) => {
+                numbers.clear();
+                Block::Table(table)
+            }
+            FBlock::Para(p) => {
+                let marker = list_marker(&mut numbers, p.list);
+                if p.kind == Kind::Code {
+                    let mut code = p.text();
+                    while let Some(FBlock::Para(line)) = blocks.next_if(|b| matches!(b, FBlock::Para(p) if p.kind == Kind::Code && p.list.is_none()))
+                    {
+                        code.push('\n');
+                        code.push_str(&line.text());
+                    }
+                    Block::Code(code)
+                } else {
+                    Block::Paragraph(Box::new(p), marker)
+                }
+            }
+        });
+    }
+    grouped
+}
+
+pub(super) fn show(ui: &mut Ui, source: &str, measured: &mut Measurements, visible: Option<egui::Rect>) {
     let answer = ui.memory_mut(|memory| Arc::clone(memory.caches.cache::<FrameCache<Arc<Answer>, Parse>>().get(source)));
     match answer.as_ref() {
         Answer::Plain => {
             ui.add(Label::new(answer_layout(source, ui.visuals().text_color())).wrap().selectable(true));
         }
-        Answer::Markdown(blocks) => show_blocks(ui, blocks),
+        Answer::Markdown { blocks, fingerprint } => {
+            if measured.fingerprint != Some(*fingerprint) {
+                measured.sizes.clear();
+                measured.fingerprint = Some(*fingerprint);
+            }
+            for (index, block) in blocks.iter().enumerate() {
+                if let Some(size) = measured.sizes.get(index)
+                    && let Some(visible) = visible
+                {
+                    let top = ui.next_widget_position().y;
+                    if top > visible.bottom() || top + size.y < visible.top() {
+                        ui.allocate_space(*size);
+                        continue;
+                    }
+                }
+                let size = ui.push_id(index, |ui| show_block(ui, block)).response.rect.size();
+                if let Some(old) = measured.sizes.get_mut(index) {
+                    *old = size;
+                } else {
+                    measured.sizes.push(size);
+                }
+            }
+        }
     }
 }
 
-fn show_blocks(ui: &mut Ui, blocks: &[FBlock]) {
-    let mut numbers = Vec::new();
-    let mut blocks = blocks.iter().enumerate().peekable();
-    while let Some((index, block)) = blocks.next() {
-        ui.push_id(index, |ui| match block {
-            FBlock::Table(table) => {
-                numbers.clear();
-                table_ui(ui, table);
+fn show_block(ui: &mut Ui, block: &Block) {
+    match block {
+        Block::Table(table) => table_ui(ui, table),
+        Block::Code(code) => {
+            Frame::new().inner_margin(7).corner_radius(4).fill(ui.visuals().code_bg_color).show(ui, |ui| {
+                ui.add(Label::new(RichText::new(code).monospace()).wrap().selectable(true));
+            });
+        }
+        Block::Paragraph(p, marker) => {
+            if p.kind == Kind::Rule {
+                ui.separator();
+            } else if let Some((indent, marker)) = marker {
+                ui.horizontal_top(|ui| {
+                    ui.add_space((*indent as f32 * 12.).min(ui.available_width() * 0.25));
+                    ui.label(marker);
+                    ui.vertical(|ui| inlines(ui, p, false));
+                });
+            } else if p.kind == Kind::Quote {
+                let r = Frame::new().inner_margin(7).show(ui, |ui| inlines(ui, p, false)).response.rect;
+                ui.painter().vline(r.left(), r.y_range(), Stroke::new(2.0, ui.visuals().weak_text_color()));
+            } else {
+                inlines(ui, p, false);
             }
-            FBlock::Para(p) => {
-                let marker = list_marker(&mut numbers, p.list);
-                if p.kind == Kind::Rule {
-                    ui.separator();
-                    return;
-                }
-                if p.kind == Kind::Code {
-                    let mut code = p.text();
-                    while let Some((_, FBlock::Para(line))) =
-                        blocks.next_if(|(_, b)| matches!(b, FBlock::Para(p) if p.kind == Kind::Code && p.list.is_none()))
-                    {
-                        code.push('\n');
-                        code.push_str(&line.text());
-                    }
-                    Frame::new().inner_margin(7).corner_radius(4).fill(ui.visuals().code_bg_color).show(ui, |ui| {
-                        ui.add(Label::new(RichText::new(code).monospace()).wrap().selectable(true));
-                    });
-                } else if let Some((indent, marker)) = marker {
-                    ui.horizontal_top(|ui| {
-                        ui.add_space((indent as f32 * 12.).min(ui.available_width() * 0.25));
-                        ui.label(marker);
-                        ui.vertical(|ui| inlines(ui, p, false));
-                    });
-                } else if p.kind == Kind::Quote {
-                    let r = Frame::new().inner_margin(7).show(ui, |ui| inlines(ui, p, false)).response.rect;
-                    ui.painter().vline(r.left(), r.y_range(), Stroke::new(2.0, ui.visuals().weak_text_color()));
-                } else {
-                    inlines(ui, p, false);
-                }
-            }
-        });
+        }
     }
 }
 
@@ -298,11 +346,13 @@ mod tests {
     fn cjk_labels_with_punctuation_and_stray_spaces_do_not_capture_adjacent_emphasis_or_code() {
         let markdown = "**对照室： ** 共记录 17 株兰花。两组采用**相同的计数方法**，可以直接比较。\n\n**观察：**记录。\n\n`**代码： **`\n\n```text\n**示例： **\n```\n\n\\*\\*原样：\\*\\*";
         let answer = Parse.compute(markdown);
-        let Answer::Markdown(blocks) = answer.as_ref() else { panic!("expected formatted answer") };
+        let Answer::Markdown { blocks, .. } = answer.as_ref() else { panic!("expected formatted answer") };
         let mut strong = vec![];
         let mut paragraphs = vec![];
         for block in blocks {
-            if let FBlock::Para(p) = block {
+            if let Block::Code(code) = block {
+                paragraphs.push(code.clone());
+            } else if let Block::Paragraph(p, _) = block {
                 paragraphs.push(p.text());
                 strong.extend(p.inlines.iter().filter_map(|i| match i {
                     Inline::Text(t, f) if f.bold => Some(t.as_str()),
