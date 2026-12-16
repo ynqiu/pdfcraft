@@ -814,6 +814,7 @@ impl eframe::App for PdfCraftApp {
 
     /// Starts an update that waits for the exit. On macOS the process ends before the app is dropped.
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.reading_chat.finish_model_writes();
         #[cfg(not(target_arch = "wasm32"))]
         if !crate::settings::is_nightly() {
             self.updater.start_pending_update();

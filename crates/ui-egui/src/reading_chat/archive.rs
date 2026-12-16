@@ -67,6 +67,7 @@ impl ArchivedTurn {
     fn restore(&self, current: &str, generation: u64, page_count: usize, service: Service) -> Turn {
         let same_page = self.revision == current && self.page < page_count;
         Turn {
+            measured_row: Default::default(),
             saved_id: Some(self.id.clone()),
             created_ms: self.created_ms,
             context_allowed: self.local && service == Service::Local,

@@ -94,6 +94,7 @@ pub(crate) struct ReadingChat {
 
 impl ReadingChat {
     pub(crate) fn sync_libraries(&mut self, ctx: &egui::Context, session: &pdfcraft_engine::Session) {
+        self.poll_model_settings();
         self.poll_saves();
         for id in self.zotero.tick(ctx, session) {
             self.refresh_archive(id);
@@ -200,7 +201,7 @@ impl ReadingChat {
             });
         });
         if was_open && !self.settings_open {
-            self.finish_model_settings();
+            self.finish_model_settings(ui.ctx());
         }
         if let Some(error) = &self.memory.error {
             ui.add(egui::Label::new(error).wrap());
@@ -246,7 +247,7 @@ impl ReadingChat {
             }
         };
         if picked {
-            self.finish_model_settings();
+            self.finish_model_settings(ui.ctx());
         }
     }
 
@@ -338,6 +339,7 @@ impl Models {
 
 #[derive(Default)]
 struct Conversation {
+    transcript_layout: Option<transcript::TranscriptLayout>,
     draft: String,
     page_only: bool,
     saved_drafts: Vec<model_picker::Draft>,
@@ -362,6 +364,7 @@ struct PastedImage {
 }
 
 struct Turn {
+    measured_row: std::cell::Cell<Option<transcript::MeasuredRow>>,
     saved_id: Option<String>,
     created_ms: i64,
     context_allowed: bool,
@@ -880,7 +883,16 @@ fn submit(app: &mut PdfCraftApp, ctx: &egui::Context, id: DocId, source: Source,
             chat.pending = Some(receiver);
             let previews = chat.images.iter().map(|img| img.preview.clone()).collect();
             chat.sent_images = std::mem::take(&mut chat.images);
-            chat.turns.push(Turn { saved_id: record_id, created_ms, context_allowed: true, question, previews, source, result: None });
+            chat.turns.push(Turn {
+                measured_row: Default::default(),
+                saved_id: record_id,
+                created_ms,
+                context_allowed: true,
+                question,
+                previews,
+                source,
+                result: None,
+            });
         }
         Err(error) => chat.error = Some(error),
     }
@@ -892,6 +904,7 @@ mod tests {
 
     fn sent(page: usize, generation: u64) -> Turn {
         Turn {
+            measured_row: Default::default(),
             saved_id: None,
             created_ms: 0,
             context_allowed: true,

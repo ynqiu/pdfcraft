@@ -38,20 +38,7 @@ impl Default for ModelSettings {
 }
 
 impl ModelSettings {
-    pub(super) fn load() -> io::Result<Self> {
-        crate::settings::resolution().dir.as_deref().map_or_else(|| Ok(Self::default()), Self::read_in)
-    }
-
-    /// Commit only choices edited in this window. A remote model belongs to its base URL.
-    pub(super) fn save_changes(&self, previous: &Self) -> io::Result<()> {
-        let dir = crate::settings::resolution()
-            .dir
-            .as_deref()
-            .ok_or_else(|| io::Error::other(tl!("The model settings folder is unavailable.").to_string()))?;
-        self.save_in(dir, previous)
-    }
-
-    fn read_in(dir: &Path) -> io::Result<Self> {
+    pub(super) fn read_in(dir: &Path) -> io::Result<Self> {
         let file = match fs::File::open(dir.join(FILE)) {
             Ok(file) => file,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
@@ -83,7 +70,8 @@ impl ModelSettings {
         })
     }
 
-    fn save_in(&self, dir: &Path, previous: &Self) -> io::Result<()> {
+    /// Commit only choices edited in this window. A remote model belongs to its base URL.
+    pub(super) fn save_in(&self, dir: &Path, previous: &Self) -> io::Result<()> {
         let next = self.normalized()?;
         let previous = previous.normalized()?;
         if next == previous {

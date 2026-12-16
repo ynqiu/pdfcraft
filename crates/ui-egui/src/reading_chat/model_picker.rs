@@ -236,8 +236,7 @@ impl ReadingChat {
                         }
                     }
                 }
-                self.finish_model_settings();
-                self.focus_requested = true;
+                self.finish_model_settings(&trigger.ctx);
                 announce(&trigger.ctx, self.picker_label().to_owned(), Politeness::Polite);
             }
             Action::Settings(service) => {
