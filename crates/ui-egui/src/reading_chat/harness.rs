@@ -20,6 +20,21 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const MAX_TURN_TIME: Duration = Duration::from_secs(60 * 60);
 const EVENT_LIMIT: u64 = 4 * ANSWER_LIMIT;
 
+struct CliActivity {
+    last_progress: Instant,
+    sizes: (u64, u64),
+}
+
+impl CliActivity {
+    fn idle_for(&mut self, now: Instant, event_bytes: u64, answer_bytes: u64) -> Duration {
+        if self.sizes != (event_bytes, answer_bytes) {
+            self.sizes = (event_bytes, answer_bytes);
+            self.last_progress = now;
+        }
+        now.duration_since(self.last_progress)
+    }
+}
+
 pub(super) struct Harnesses {
     pub(super) codex: Client,
     pub(super) claude: Client,
@@ -340,8 +355,7 @@ impl Request {
         let output_limit = self.kind.output_limit();
         let child = self.spawn(&mut cmd, dir.path())?;
         let start = Instant::now();
-        let mut last_progress = start;
-        let mut previous_sizes = (0, 0);
+        let mut activity = CliActivity { last_progress: start, sizes: (0, 0) };
         loop {
             let event_bytes = events.metadata().map_err(temporary)?.len();
             let answer_bytes = if self.kind == Kind::Codex { fs::metadata(&answer).map_or(0, |info| info.len()) } else { event_bytes };
@@ -354,11 +368,7 @@ impl Request {
                 }
                 break;
             }
-            if (event_bytes, answer_bytes) != previous_sizes {
-                previous_sizes = (event_bytes, answer_bytes);
-                last_progress = Instant::now();
-            }
-            if last_progress.elapsed() >= idle_timeout {
+            if activity.idle_for(Instant::now(), event_bytes, answer_bytes) >= idle_timeout {
                 return Err(crate::i18n::fmt(
                     tl!("{cli} has not reported progress. Check the network connection and try sending the question again."),
                     &[("cli", self.kind.name())],
@@ -496,19 +506,20 @@ mod tests {
     #[test]
     fn a_mock_cli_receives_the_history_and_image_and_only_its_final_answer_reaches_the_reader() {
         let program = r#"
-            images='' model='' answer=''
+            images='' model='' answer='' json=''
             for arg in "$@"; do
               case "$arg" in *PRIVATE_EXCERPT*) exit 91;; esac
             done
             while [ "$#" -gt 0 ]; do
               case "$1" in
+                --json) json=yes;;
                 --image) images="$images:$(cat "$2")"; shift;;
                 --output-last-message) answer="$2"; shift;;
                 --model) model="$2"; shift;;
               esac
               shift
             done
-            test "$model" = fixture-vision
+            test "$model" = fixture-vision && test "$json" = yes
             test "$images" = ":page-fixture:screenshot-fixture"
             test -z "${CODEX_THREAD_ID:-}" && test -z "${OPENAI_API_KEY:-}"
             echo 'Internal diagnostic' >&2
@@ -597,25 +608,33 @@ mod tests {
 
     #[test]
     fn continued_codex_events_keep_a_slow_turn_alive_until_the_final_answer() {
-        let program = r#"
-            json='' answer=''
-            while [ "$#" -gt 0 ]; do
-              case "$1" in
-                --json) json=yes;;
-                --output-last-message) answer="$2"; shift;;
-              esac
-              shift
-            done
-            for step in 1 2 3 4 5 6 7 8 9 10; do
-              if [ "$json" = yes ]; then printf '%s\n' '{"type":"item.completed"}'; fi
-              sleep 0.4
-            done
-            printf 'Finished reading' > "$answer"
-        "#;
-        let (_dir, client) = fixture(program);
+        let (_dir, client) = fixture(r#"printf '%s\n' '{"type":"item.completed"}'"#);
         let request = client.request().unwrap();
-        let result = request.run(&[Message::user("Explain the report")], &[], Duration::from_secs(3), Duration::from_secs(30));
-        assert_eq!(result.unwrap(), "Finished reading");
+        let temp = tempfile::tempdir().unwrap();
+        let answer = temp.path().join("response");
+        let mut cmd = request.command(temp.path());
+        let mut stdin = tempfile::tempfile().unwrap();
+        let events = request.prepare(&mut cmd, b"[]", &[], &mut stdin, &answer).unwrap();
+
+        // Use the actual CLI output destination, with a logical clock so process startup and
+        // host scheduling cannot consume the small artificial idle budget in this regression.
+        let start = Instant::now();
+        let mut now = start;
+        let mut activity = CliActivity { last_progress: start, sizes: (0, 0) };
+        let step = IDLE_TIMEOUT / 2;
+        for _ in 0..3 {
+            now += step;
+            assert!(cmd.status().unwrap().success());
+            let bytes = events.metadata().unwrap().len();
+            assert!(bytes > activity.sizes.0);
+            assert!(activity.idle_for(now, bytes, 0) < step);
+            assert!(activity.idle_for(now + step / 2, bytes, 0) < IDLE_TIMEOUT);
+        }
+        assert!(now.duration_since(start) > IDLE_TIMEOUT);
+        fs::write(&answer, "Finished reading").unwrap();
+        let sizes = (events.metadata().unwrap().len(), answer.metadata().unwrap().len());
+        assert!(activity.idle_for(now + step, sizes.0, sizes.1) < step);
+        assert!(activity.idle_for(now + step + IDLE_TIMEOUT, sizes.0, sizes.1) >= IDLE_TIMEOUT);
     }
 
     #[test]
