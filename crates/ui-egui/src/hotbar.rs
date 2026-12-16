@@ -3,14 +3,16 @@ use craft::behavior::overlay::Side;
 use craft::behavior::{DockSide, IconId};
 use craft::keymap::CommandRef;
 use craft::theme::Srgba;
-use craft::ui::buttons::IconButton;
+use craft::ui::buttons::{ControlPlace, IconButton, RibbonLook};
 use craft::ui::choice::Swatch;
-use craft::ui::contract::{Bind, Entry, Props as _, Show, Tracked};
+use craft::ui::contract::{Bind, Entry, PopupKind, Props as _, Show, Tracked};
 use craft::ui::docking::{DockGrid, PanelSpec};
 use craft::ui::form::SliderField;
 use craft::ui::pickers::Select;
-use craft::ui::rails::{DrawerGroup, DrawerKind, LastUsed, RailTool, SlotId, ToolRail, ToolSlot, ToolbarDrawer, apply_toolbar_edit};
-use craft::ui::runtime::env::UnitKind;
+use craft::ui::rails::{
+    DrawerGroup, DrawerKind, LastUsed, RailTool, SlotId, ToolDropped, ToolRail, ToolRailOutput, ToolSlot, ToolbarDrawer, apply_toolbar_edit,
+};
+use craft::ui::runtime::env::{Env, UnitKind, with_env};
 use craft::ui::value_drag::SliderScale;
 use pdfcraft_engine::commands::{COMMANDS, command};
 use pdfcraft_engine::{Edit, Rgb};
@@ -277,48 +279,90 @@ fn open_picker(
 pub(crate) fn show_rail(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     app.hotbar.normalize();
     let model = take_rail_model(app);
-    show_rail_over(app, ui, &model.0, &model.1);
-    keep_rail_model(app, model);
-}
-
-/// [`show_rail`] over the rail's slots `toolbar` and its last-used tools `last_used`.
-fn show_rail_over(app: &mut PdfCraftApp, ui: &mut egui::Ui, toolbar: &Tracked<Vec<ToolSlot<String>>>, last_used: &Tracked<LastUsed<String>>) {
-    let current = current_tool(app);
-    let editing = app.hotbar.drawer_open;
-    let page_bar = crate::side_panels::top_editing_layout(app);
-    let opens = if page_bar { Side::Below } else { Side::End };
-    let mut rail = ToolRail::new(tl!("Toolbar").to_string(), toolbar, &current, last_used)
-        .opens(opens)
-        .edit_toolbar(tl!("Edit toolbar").to_string())
-        .edit_icon(IconId::new("settings"));
-    if editing {
-        rail = rail.editing();
-    }
-    let output = rail.show_rail(ui, |ui, _footer| {
-        if !page_bar {
-            footer_controls(ui, app);
-        }
-    });
-    if let Some(next) = output.last_used {
-        app.hotbar.last_used = next;
-    }
-    // A click by the pointer or by keyboard activation.
+    let output = draw_rail(app, ui, &model, false);
     if output.edit_toolbar.as_ref().is_some_and(craft::ui::contract::clicked) {
         app.hotbar.drawer_open = true;
     }
-    if !app.hotbar.drawer_open {
-        return;
+    if app.hotbar.drawer_open {
+        show_drawer(app, ui, &model.0, output.response.rect, output.edit_toolbar.as_ref(), output.dropped, Side::End);
     }
+    keep_rail_model(app, model);
+}
+
+/// Show the annotation group using the same glyph size as the adjacent header buttons.
+/// Its tool cells keep their larger hit targets, including the corner that opens a flyout.
+pub(crate) fn show_header_rail(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> Option<ToolDropped> {
+    app.hotbar.normalize();
+    let model = take_rail_model(app);
+    let glyph = Env::of(ui).tokens.size.icon.glyph_md.round() as u8;
+    let output = with_env(
+        ui,
+        |scope| {
+            scope.values.set(ControlPlace::Ribbon);
+            scope.values.set(RibbonLook::new(0, glyph));
+        },
+        |ui| draw_rail(app, ui, &model, true),
+    );
+    keep_rail_model(app, model);
+    output.dropped
+}
+
+fn draw_rail(
+    app: &mut PdfCraftApp,
+    ui: &mut egui::Ui,
+    model: &(Tracked<Vec<ToolSlot<String>>>, Tracked<LastUsed<String>>),
+    header: bool,
+) -> ToolRailOutput<String> {
+    let current = current_tool(app);
+    let mut rail = ToolRail::new(tl!("Toolbar").to_string(), &model.0, &current, &model.1);
+    if header {
+        rail = rail.opens(Side::Below);
+    } else {
+        rail = rail.opens(Side::End).edit_toolbar(tl!("Edit toolbar").to_string()).edit_icon(IconId::new("settings"));
+    }
+    if app.hotbar.drawer_open {
+        rail = rail.editing();
+    }
+    let mut output = rail.show_rail(ui, |ui, _footer| {
+        if !header {
+            footer_controls(ui, app);
+        }
+    });
+    if let Some(next) = output.last_used.take() {
+        app.hotbar.last_used = next;
+    }
+    output
+}
+
+/// Keep the toolbar editor reachable at the right edge even when the centered tools are folded.
+pub(crate) fn show_header_editor(app: &mut PdfCraftApp, ui: &mut egui::Ui, dropped: Option<ToolDropped>) {
+    let opener =
+        IconButton::new(IconId::new("settings")).label(tl!("Edit toolbar")).popup(PopupKind::Dialog).expanded(app.hotbar.drawer_open).show(ui);
+    if opener.clicked() {
+        app.hotbar.drawer_open = true;
+    }
+    if app.hotbar.drawer_open {
+        let toolbar = slots(app);
+        show_drawer(app, ui, &toolbar, opener.response.rect, Some(&opener.response), dropped, Side::Below);
+    }
+}
+
+fn show_drawer(
+    app: &mut PdfCraftApp,
+    ui: &mut egui::Ui,
+    toolbar: &[ToolSlot<String>],
+    anchor: egui::Rect,
+    opener: Option<&egui::Response>,
+    dropped: Option<ToolDropped>,
+    opens: Side,
+) {
     let groups = drawer_groups();
-    let toolbar: &[ToolSlot<String>] = toolbar;
-    let mut drawer = ToolbarDrawer::new(output.response.rect, &groups, toolbar, output.dropped)
+    let mut drawer = ToolbarDrawer::new(anchor, &groups, toolbar, dropped)
         .opens(opens)
         .kind(DrawerKind::Searchable)
         // A tool held only inside a group stays draggable, so it can get a slot of its own (L-323).
         .grouped_tools_drag();
-    // The pass a drop adds a slot lays the Edit Toolbar button out anew and has no response for it yet: the drawer
-    // stays open, anchored to the rail, and finds its opener again next pass.
-    if let Some(opener) = output.edit_toolbar.as_ref() {
+    if let Some(opener) = opener {
         drawer = drawer.opened_by(opener);
     }
     let drawer = drawer.show(ui);

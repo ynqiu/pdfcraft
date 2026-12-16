@@ -69,6 +69,17 @@ fn palette_open(h: &Harness<'static, PdfCraftApp>) -> bool {
     h.query_all_by_role(egui::accesskit::Role::ListBoxOption).next().is_some()
 }
 
+#[test]
+fn document_properties_opens_from_the_file_menu_without_a_toolbar_button() {
+    use egui::accesskit::Role;
+    let mut h = harness();
+    assert!(h.query_by_role_and_label(Role::Button, "Document properties…").is_none());
+    support::open_menu(&mut h, "File");
+    support::menu_row(&h, "Document properties…").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::Dialog, "Document Properties");
+}
+
 /// Whether the comments panel is open, as the dock layout `ui.state` reports it says.
 // PLAN: assumed `ui.state["side_panels"]` (pdf-hub-w3, from `side_panels::state`) names the open
 // panel; the panel is found by its name, not by the report's shape.
@@ -622,17 +633,16 @@ fn the_open_palette_holds_the_window() {
     let mut h = harness();
     let id = h.state().views[0].id;
     let rotation = |h: &Harness<'static, PdfCraftApp>| h.state().session.get(id).unwrap().info.pages[0].rotation;
-    let properties_disabled = |h: &Harness<'static, PdfCraftApp>| {
-        h.get_by_role_and_label(egui::accesskit::Role::Button, "Document properties…").accesskit_node().is_disabled()
-    };
+    let hand_disabled =
+        |h: &Harness<'static, PdfCraftApp>| h.get_by_role_and_label(egui::accesskit::Role::Button, "Hand").accesskit_node().is_disabled();
     assert!(h.execute("page.rotate"));
     h.run_steps(3);
     assert_eq!(rotation(&h), 90);
-    assert!(!properties_disabled(&h), "Document properties is enabled with a document open");
+    assert!(!hand_disabled(&h), "the Hand tool is enabled with a document open");
     h.key_press_modifiers(Modifiers::COMMAND, Key::K);
     h.run_steps(3);
     assert!(palette_open(&h), "Ctrl+K opens the palette");
-    assert!(properties_disabled(&h), "the toolbar's document properties button is disabled under the palette");
+    assert!(hand_disabled(&h), "the toolbar's Hand tool is disabled under the palette");
     for key in [Key::Z, Key::L, Key::Backslash] {
         h.key_press_modifiers(Modifiers::COMMAND, key);
         h.run_steps(3);

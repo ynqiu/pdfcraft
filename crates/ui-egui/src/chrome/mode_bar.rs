@@ -12,6 +12,7 @@ use craft::ui::layout_components::Row;
 use craft::ui::menu::{HelpEntry, Menu, MenuItem};
 use craft::ui::patterns::panels::CommandPalette;
 use craft::ui::popover::Popover;
+use craft::ui::rails::ToolDropped;
 use craft::ui::runtime::env::{Env, in_room};
 use craft::ui::tabs::{Tab, TabKind, TabStrip};
 
@@ -63,32 +64,36 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         let search = || CommandSearch::new("view.palette", tl!("Find tools and commands"));
         let env = Env::of(ui);
         let mode_width: f32 = MODES.iter().map(|(_, label)| mode_tab(label).measure_in(ui, Proposal::Ideal).x).sum();
-        let button_width = IconButton::command(IconId::new("info"), "file.properties").measure_in(ui, Proposal::Ideal).x;
+        let search_button = || IconButton::command(IconId::new("search"), "view.palette").label(tl!("Find tools and commands"));
+        let button_width = search_button().measure_in(ui, Proposal::Ideal).x;
         let header = crate::side_panels::top_editing_layout(app) && !hidden.window_ui && app.active_ids().is_some();
         let fields = header && !app.rail_controls_top;
         let gap = env.tokens.space.gap.row;
-        let frame = 2.0 * env.tokens.space.pad.control + env.tokens.space.gap.stack;
-        let mut required = frame + mode_width + button_width; // mode strip and compact search
-        if header {
-            required += 2.0 * (button_width + gap); // assistant and side panels
-        }
-        if fields {
-            required += super::view_rail::header_field_width(ui) + 2.0 * gap;
-        }
-        let width = ui.available_width();
+        let pad = env.tokens.space.pad.control;
+        let room = ui.available_rect_before_wrap();
         let tools = crate::side_panels::header_toolbar(app);
-        let tools_width =
-            if tools { DockGrid::rail(crate::hotbar::rail_cells(app) + 1).resolved(&DockSizes::of_scope(ui)).width(u16::MAX) } else { 0.0 };
-        let show_info = width >= 200.0;
-        if show_info {
-            required += button_width + gap;
-        }
-        let fold_tools = tools && width < required + tools_width + gap;
-        if tools {
-            required += if fold_tools { button_width } else { tools_width } + gap;
-        }
-        let compact_modes = (header || tools) && width < required;
-        let compact_search = width < required - button_width + search().measure_in(ui, Proposal::Ideal).x;
+        let tools_width = if tools { DockGrid::rail(crate::hotbar::rail_cells(app)).resolved(&DockSizes::of_scope(ui)).width(u16::MAX) } else { 0.0 };
+        let field_width = if fields { super::view_rail::header_field_width(ui) + 2.0 * gap } else { 0.0 };
+        // The end region contains search, panel controls and the toolbar editor.
+        let panel_count = if header { 1 + usize::from(cfg!(not(target_arch = "wasm32"))) } else { 0 };
+        let end_buttons = (panel_count + usize::from(tools)) as f32 * (button_width + gap);
+        let frame = 2.0 * pad + env.tokens.space.gap.stack;
+        let compact_min = frame + mode_width + field_width + end_buttons + button_width;
+        let fold_tools = tools && room.width() < compact_min + tools_width + gap;
+        let group_width = if fold_tools { button_width } else { tools_width };
+        let required = compact_min + if tools { group_width + gap } else { 0.0 };
+        let compact_modes = (header || tools) && room.width() < required;
+        let wide_search = search().measure_in(ui, Proposal::Ideal).x;
+        let compact_search = room.width() < required - button_width + wide_search;
+        let search_width = if compact_search { button_width } else { wide_search };
+
+        // The end region is anchored to the window edge. Leave enough space between tools and
+        // search to put the tools' midpoint at the window center without covering the mode tabs.
+        let end_width = search_width + end_buttons;
+        let spare = (room.width() - required + if compact_modes { mode_width - button_width } else { 0.0 } + button_width - search_width).max(0.0);
+        let center = ui.ctx().content_rect().center().x;
+        let to_end = if ui.layout().prefer_right_to_left() { center - room.left() } else { room.right() - center };
+        let after_tools = (to_end - pad - end_width - gap - group_width * 0.5).clamp(0.0, spare);
         // A tab shows its tools panel. With the panel closed, no tab is selected, so the
         // framework can select the same workspace again by pointer, keyboard, or accessibility.
         let shown = MODES.iter().position(|(mode, _)| app.left_open() && *mode == app.mode);
@@ -101,19 +106,23 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                 if fields {
                     super::view_rail::show_header_fields(app, ui);
                 }
-                if header {
-                    panel_buttons(app, ui);
-                }
+                let dropped = if tools {
+                    let dropped = editing_tools(app, ui, tools_width, fold_tools);
+                    ui.add_space(after_tools);
+                    dropped
+                } else {
+                    None
+                };
                 if compact_search {
-                    IconButton::command(IconId::new("search"), "view.palette").label(tl!("Find tools and commands")).show(ui);
+                    search_button().show(ui);
                 } else {
                     search().show(ui);
                 }
-                if show_info {
-                    IconButton::command(IconId::new("info"), "file.properties").show(ui);
+                if header {
+                    panel_buttons(app, ui);
                 }
                 if tools {
-                    editing_tools(app, ui, tools_width, fold_tools);
+                    crate::hotbar::show_header_editor(app, ui, dropped);
                 }
             })
             .show(ui, |ui, _| {
@@ -157,9 +166,8 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     }
 }
 
-/// Keep the rail on the trailing edge. When it doesn't fit, its opener reveals the same tool
-/// groups, custom commands and toolbar editor in a wrapped popover.
-fn editing_tools(app: &mut PdfCraftApp, ui: &mut egui::Ui, width: f32, folded: bool) {
+/// When the editing tools do not fit inline, their opener reveals the same tools in a popover.
+fn editing_tools(app: &mut PdfCraftApp, ui: &mut egui::Ui, width: f32, folded: bool) -> Option<ToolDropped> {
     if folded {
         let label = tl!("Toolbar");
         let id = ui.scope_id().with("header-tools-popover");
@@ -170,13 +178,15 @@ fn editing_tools(app: &mut PdfCraftApp, ui: &mut egui::Ui, width: f32, folded: b
         }
         let margin = Env::of(ui).tokens.space.pad.control;
         let body_width = width.min((ui.ctx().content_rect().width() - 4.0 * margin).max(0.0));
+        let mut dropped = None;
         Popover::new(label.to_owned(), Bind::bound(&mut open)).opened_by(&opener.response).show(ui, |ui, _| {
             // Use the same grid width on the popup's measuring and painting passes: otherwise
             // a last slot can wrap after the popup has already measured a single row.
             ui.set_width(body_width);
-            crate::hotbar::show_rail(app, ui);
+            dropped = crate::hotbar::show_header_rail(app, ui);
         });
         ui.data_mut(|d| d.insert_temp(id, open));
+        dropped
     } else {
         let tokens = &Env::of(ui).tokens;
         let (slot, _) = ui.allocate_exact_size(egui::vec2(width, tokens.size.control.md), egui::Sense::hover());
@@ -187,7 +197,7 @@ fn editing_tools(app: &mut PdfCraftApp, ui: &mut egui::Ui, width: f32, folded: b
         let mut rail = ui.new_child(egui::UiBuilder::new().max_rect(bounds));
         let extra = (tokens.size.rail.button - slot.height()).max(0.0) * 0.5;
         rail.set_clip_rect(ui.clip_rect().expand2(egui::vec2(0.0, extra)).intersect(bounds));
-        in_room(&mut rail, bounds, |ui| crate::hotbar::show_rail(app, ui));
+        in_room(&mut rail, bounds, |ui| crate::hotbar::show_header_rail(app, ui))
     }
 }
 

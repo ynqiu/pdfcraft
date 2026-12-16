@@ -1609,16 +1609,27 @@ mod tests {
             show_panel(h.state_mut(), PanelId::Bookmarks, panel_open).unwrap();
             h.run_steps(5);
             let button = |label| h.get_by_role_and_label(Role::Button, label).rect();
-            let (select, edit) = (button("Select"), button("Edit toolbar"));
+            let select = button("Select");
+            let ink_label = crate::commands::control_label("comment.ink");
+            let ink =
+                h.get_all_by_role_and_label(Role::Button, &ink_label).map(|node| node.rect()).max_by(|a, b| a.width().total_cmp(&b.width())).unwrap();
             let mode = h.get_by_role_and_label(Role::Tab, "E-Sign").rect();
-            let info = button("Document properties…");
-            assert!(mode.right() <= info.left() && info.right() <= select.left() && select.right() < edit.left());
-            assert!(
-                mode.y_range().contains(select.center().y) && mode.y_range().contains(edit.center().y),
-                "one row: {mode:?}, {select:?}, {edit:?}"
-            );
-            assert!(h.ctx.content_rect().right() - edit.right() < edit.width(), "tools align to the window");
-            assert!(h.query_by_role_and_label(Role::Button, "Save").is_none() && h.query_by_role_and_label(Role::Button, "Print…").is_none());
+            let search = h.get_by_label("Find tools and commands").rect();
+            let panels = button("Side panels");
+            let edit = button("Edit toolbar");
+            assert!(mode.right() <= select.left() && select.right() < ink.left() && ink.right() <= search.left());
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let assistant = button("Reading assistant");
+                assert!(search.right() <= assistant.left() && assistant.right() <= panels.left());
+            }
+            assert!(panels.right() <= edit.left() && h.ctx.content_rect().right() - edit.right() < edit.width(), "tools menu at the end");
+            let midpoint = select.union(ink).center();
+            assert!((h.ctx.content_rect().center().x - midpoint.x).abs() < select.width() * 0.5, "center of editing tools: {midpoint:?}");
+            assert!(mode.y_range().contains(midpoint.y), "editing tools share the modes' row");
+            for label in ["Document properties…", "Save", "Print…"] {
+                assert!(h.query_by_role_and_label(Role::Button, label).is_none());
+            }
             let top = h.state().views[0].viewport_rect().top();
             assert!(select.bottom() <= top && edit.bottom() <= top, "the page must not cover the editing tools");
             show_panel(h.state_mut(), PanelId::Toolbar, false).unwrap();
@@ -1638,8 +1649,8 @@ mod tests {
         overflow.click();
         h.run_steps(4);
         let popup = h.get_by_role_and_label(Role::Dialog, "Toolbar");
-        let editor = popup.get_by_role_and_label(Role::Button, "Edit toolbar");
-        assert!(popup.rect().contains_rect(editor.rect()), "the last button fits the open toolbar");
+        let editor = h.get_by_role_and_label(Role::Button, "Edit toolbar");
+        assert!(editor.rect().bottom() <= popup.rect().top() && editor.rect().right() <= width, "the editor stays in the header");
         let label = crate::commands::control_label("comment.highlight");
         let tool = popup.get_by_role_and_label(Role::Button, &label);
         assert!(tool.rect().right() <= width && tool.rect().left() >= 0.0);
@@ -1649,6 +1660,18 @@ mod tests {
         h.key_press(egui::Key::Escape);
         h.run_steps(4);
         assert!(h.query_by_role_and_label(Role::Dialog, "Toolbar").is_none());
+
+        // The editor is separate from the folded tools. Keyboard activation still opens
+        // its drawer, and Esc returns the user to the button at the end of the header.
+        h.get_by_role_and_label(Role::Button, "Edit toolbar").focus();
+        h.run_steps(2);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(4);
+        h.get_by_role_and_label(Role::Dialog, "Edit Toolbar");
+        h.key_press(egui::Key::Escape);
+        h.run_steps(4);
+        assert!(h.query_by_role_and_label(Role::Dialog, "Edit Toolbar").is_none());
+        assert!(h.get_by_role_and_label(Role::Button, "Edit toolbar").is_focused());
     }
 
     #[test]
