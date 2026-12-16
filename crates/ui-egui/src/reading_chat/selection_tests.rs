@@ -124,6 +124,7 @@ fn pdf_text_drag_keeps_sidebar_layout_bounded() {
 #[test]
 fn selecting_an_answer_does_not_restart_dock_layout() {
     let mut h = reader();
+    let ctx = h.ctx.clone();
     let app = h.state_mut();
     let (_, id) = app.active_ids().unwrap();
     let mut turn = sent(0, app.session.get(id).unwrap().edit_generation());
@@ -131,6 +132,7 @@ fn selecting_an_answer_does_not_restart_dock_layout() {
     turn.result = Some(Ok(format!("> An observation.\n\n1. A wrapped explanation of the observations.\n\n{target}")));
     app.reading_chat.conversations.entry((id, Service::Local)).or_default().turns.push(turn);
     app.set_right(Some(RightPanel::ReadingChat));
+    app.set_option(&ctx, "zoom", "400%").unwrap();
     h.run_steps(20);
     let (from, to) = h
         .output()
@@ -144,6 +146,8 @@ fn selecting_an_answer_does_not_restart_dock_layout() {
             _ => None,
         })
         .expect("the answer is visible");
+    let view = &h.state().views[0];
+    assert!(view.page_screen_rect(0).unwrap().contains(to) && !view.viewport_rect().contains(to), "the page extends behind the sidebar");
     h.hover_at(from);
     h.step();
     h.drag_at(from);

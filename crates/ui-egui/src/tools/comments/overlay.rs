@@ -61,6 +61,8 @@ pub(crate) fn show(
         })
         .collect();
     let idle = in_flight.is_none() && session.comments.tool.drawing().is_empty() && !body.pass.is_some_and(|p| p.press.phase.is_press());
+    // A zoomed page may extend behind a sidebar. Only the visible canvas owns its hover.
+    let pointer = hover.pointer.filter(|_| ui.rect_contains_pointer(body.rect));
     for page in body.pages {
         let mut on_page: Vec<Marked> = all.iter().filter(|a| a.page == page.page).cloned().collect();
         // The settling strokes are drawn by the overlay until their page is drawn again; their ids sit at the top of
@@ -78,7 +80,7 @@ pub(crate) fn show(
             overlay = overlay.live(edit);
         }
         overlay.show_at(ui, body.rect);
-        let Some(at) = hover.pointer.filter(|p| idle && page.rect.contains(*p)) else { continue };
+        let Some(at) = pointer.filter(|p| idle && page.rect.contains(*p)) else { continue };
         let at = body.view.to_doc(at);
         let (tolerance, icon_side) = hover.pick;
         let under = pick_at(&on_page, at, tolerance, icon_side, &markers).and_then(|id| on_page.iter().find(|a| a.id == id));
@@ -91,7 +93,9 @@ pub(crate) fn show(
         let shape = under
             .filter(|a| !selected.contains(&a.id) && matches!(tool, QuickTool::Select | QuickTool::Fill(_)) && reached.iter().any(|r| r.id == a.id))
             .map(|a| hover_shape(a, &markers, icon_side));
-        HoverOutline::new(tl!("Comment under the pointer"), shape).show(ui);
+        if shape.is_some() {
+            HoverOutline::new(tl!("Comment under the pointer"), shape).show_at(ui, body.rect);
+        }
     }
 }
 
