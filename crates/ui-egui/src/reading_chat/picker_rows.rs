@@ -28,6 +28,15 @@ pub(super) fn model(ui: &mut Ui, name: &str, selected: bool) -> Response {
     row(ui, name, Kind::Model(selected), TextWrapMode::Wrap)
 }
 
+pub(super) fn checkbox(ui: &mut Ui, checked: &mut bool, label: &str) -> Response {
+    let mut response = row(ui, label, Kind::Check(*checked), TextWrapMode::Wrap);
+    if response.clicked() && !ui.is_sizing_pass() {
+        *checked = !*checked;
+        response.mark_changed();
+    }
+    response
+}
+
 /// Catalogs with many entries use a fixed row height so scrolling can skip off-screen models.
 pub(super) fn model_single_line(ui: &mut Ui, name: &str, selected: bool) -> Response {
     row(ui, name, Kind::Model(selected), TextWrapMode::Truncate)
@@ -106,6 +115,7 @@ pub(super) fn submenu(ui: &mut Ui, label: &str) -> Response {
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
     Model(bool),
+    Check(bool),
     Submenu,
     Action,
 }
@@ -119,6 +129,7 @@ fn row(ui: &mut Ui, label: &str, kind: Kind, wrap: TextWrapMode) -> Response {
     let mark_space = if kind != Kind::Action { mark_size + tokens.space.gap.inline } else { 0.0 };
     let text_width = (width - 2.0 * inset - mark_space).max(1.0);
     let galley = WidgetText::from(label).into_galley(ui, Some(wrap), text_width, TextStyle::Body);
+    let width = if matches!(kind, Kind::Check(_)) { width.min(galley.size().x + 2.0 * inset + mark_space) } else { width };
     let height = single_line_height(ui);
     let height = if wrap == TextWrapMode::Wrap { height.max(galley.size().y + 2.0 * tokens.space.pad.control) } else { height };
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
@@ -126,8 +137,13 @@ fn row(ui: &mut Ui, label: &str, kind: Kind, wrap: TextWrapMode) -> Response {
     if matches!(kind, Kind::Model(_)) && response.gained_focus() {
         response.scroll_to_me(None);
     }
+    let kind = match kind {
+        Kind::Check(checked) if response.clicked() && !ui.is_sizing_pass() => Kind::Check(!checked),
+        _ => kind,
+    };
     response.widget_info(|| match kind {
         Kind::Model(selected) => WidgetInfo::selected(Role::MenuItemRadio, ui.is_enabled(), selected, label),
+        Kind::Check(checked) => WidgetInfo::selected(Role::CheckBox, ui.is_enabled(), checked, label),
         Kind::Submenu | Kind::Action => WidgetInfo::labeled(Role::MenuItem, ui.is_enabled(), label),
     });
     if kind == Kind::Submenu {
@@ -135,7 +151,7 @@ fn row(ui: &mut Ui, label: &str, kind: Kind, wrap: TextWrapMode) -> Response {
     }
     let elided = galley.elided;
     if ui.is_rect_visible(rect) {
-        let selected = kind == Kind::Model(true);
+        let selected = matches!(kind, Kind::Model(true) | Kind::Check(true));
         let colors = &tokens.color;
         let radius = tokens.shape.radius.control;
         let fill = if response.is_pointer_button_down_on() {
@@ -166,16 +182,21 @@ fn row(ui: &mut Ui, label: &str, kind: Kind, wrap: TextWrapMode) -> Response {
         let x = if rtl { rect.right() - inset - galley.size().x } else { rect.left() + inset };
         let y = rect.center().y - galley.size().y * 0.5;
         painter.galley_with_override_text_color(pos2(x, y), galley, ink);
-        if selected || kind == Kind::Submenu {
+        if selected || matches!(kind, Kind::Check(false) | Kind::Submenu) {
             let x = if rtl { rect.left() + inset } else { rect.right() - inset - mark_size };
             let point = |u: f32, v: f32| pos2(x + u * mark_size, rect.center().y + v * mark_size);
-            let points = if selected {
-                [point(0.12, 0.0), point(0.38, 0.25), point(0.88, -0.28)]
+            if kind == Kind::Check(false) {
+                let square = egui::Rect::from_center_size(point(0.5, 0.0), vec2(mark_size, mark_size));
+                painter.rect_stroke(square, 2, Stroke::new(tokens.stroke.thin, rgba_color(colors.text.muted)), StrokeKind::Inside);
             } else {
-                let (start, end) = if rtl { (0.64, 0.36) } else { (0.36, 0.64) };
-                [point(start, -0.28), point(end, 0.0), point(start, 0.28)]
-            };
-            painter.line(points.to_vec(), Stroke::new(tokens.stroke.medium, ink));
+                let points = if selected {
+                    [point(0.12, 0.0), point(0.38, 0.25), point(0.88, -0.28)]
+                } else {
+                    let (start, end) = if rtl { (0.64, 0.36) } else { (0.36, 0.64) };
+                    [point(start, -0.28), point(end, 0.0), point(start, 0.28)]
+                };
+                painter.line(points.to_vec(), Stroke::new(tokens.stroke.medium, ink));
+            }
         }
     }
     if elided { response.on_hover_text(label) } else { response }

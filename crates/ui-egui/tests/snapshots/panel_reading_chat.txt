@@ -19,6 +19,7 @@ TabPanel "Reading assistant"
   Button "API model" = "Choose model"
   DisclosureTriangle "Enter a model ID manually"
   Label = "Choosing a model or clicking Done saves this connection. On macOS the API key is stored in Keychain. To remove it, clear the key and click Done."
+  ScrollBar
   Group "Actions"
     MultilineTextInput "Question"
     MultilineTextInput

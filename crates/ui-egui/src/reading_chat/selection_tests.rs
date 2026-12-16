@@ -228,7 +228,7 @@ fn zoom_shortcuts_resize_the_answer_or_the_pdf_in_the_active_region() {
 
     // With a focused text field, AppKit's menu driver sends this key equivalent as a menu command.
     let smaller = painted(&h, ANSWER).width();
-    fire(&h.ctx, "view.zoom.in".into(), FireSource::Menu);
+    fire(&h.ctx, "view.zoom.in", FireSource::Menu);
     h.run_steps(4);
     let width = painted(&h, ANSWER).width();
     assert!(width > smaller);

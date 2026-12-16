@@ -650,7 +650,7 @@ fn show_body(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         }
     }
     if chat.restored.iter().chain(&chat.turns).any(|t| t.source.generation == generation && !t.context_allowed) {
-        ui.checkbox(&mut chat.continue_restored, tl!("Continue the saved conversation with this service"));
+        picker_rows::checkbox(ui, &mut chat.continue_restored, tl!("Continue the saved conversation with this service"));
     }
     let jump = ui.push_id((id.0, app.reading_chat.service), |ui| chat.transcript(ui, generation)).inner;
     if let Some(source) = jump {

@@ -108,7 +108,9 @@ impl Composer<'_> {
                     // Keep keyboard focus on the checkbox as those widgets change position.
                     let id = ui.make_persistent_id(("reading-scope", self.doc.0, self.service));
                     let scope = ui
-                        .scope_builder(egui::UiBuilder::new().scope_id(id), |ui| ui.checkbox(&mut full_document, tl!("Full document")))
+                        .scope_builder(egui::UiBuilder::new().scope_id(id), |ui| {
+                            super::picker_rows::checkbox(ui, &mut full_document, tl!("Full document"))
+                        })
                         .inner
                         .on_hover_text(tl!("Clear to use the current page or the selected text."));
                     if !ui.is_sizing_pass() && scope.changed() {

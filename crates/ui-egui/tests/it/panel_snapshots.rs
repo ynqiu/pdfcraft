@@ -154,10 +154,13 @@ fn choosing_an_effort_from_settings_returns_focus_and_reopens_with_one_checked_o
     let lang = pdfcraft_ui_egui::i18n::Lang::EN;
     open_provider_settings(&mut h, lang);
     open_manual_model_id(&mut h, lang);
+    h.get_by_role_and_label(Role::TextInput, "Model ID").scroll_to_me();
+    h.run_steps(12);
     h.get_by_role_and_label(Role::TextInput, "Model ID").click();
     h.run_steps(2);
     h.event(egui::Event::Paste("example-model".into()));
     h.run_steps(3);
+    assert_eq!(h.get_by_role_and_label(Role::TextInput, "Model ID").value().as_deref(), Some("example-model"));
 
     let trigger = "Reasoning effort";
     h.get_by_role_and_label(Role::Button, trigger).scroll_to_me();
@@ -181,7 +184,7 @@ fn choosing_an_effort_from_settings_returns_focus_and_reopens_with_one_checked_o
     h.run_steps(4);
     let checked: Vec<_> = h.query_all_by_role(Role::MenuItemRadio).filter(|n| n.accesskit_node().toggled() == Some(Toggled::True)).collect();
     assert_eq!(checked.len(), 1);
-    assert_eq!(checked[0].label().as_deref(), Some("max"));
+    assert_eq!(checked[0].accesskit_node().label().as_deref(), Some("max"));
 }
 
 /// One line per node that says something: layout containers are skipped (their children move up a
