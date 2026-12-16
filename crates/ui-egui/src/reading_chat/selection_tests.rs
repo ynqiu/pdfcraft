@@ -120,3 +120,47 @@ fn pdf_text_drag_keeps_sidebar_layout_bounded() {
     assert!(h.query_all_by_label_contains(&last_finding).next().is_some());
     assert!(longer_work <= pending_work + 1, "the same visible tail should require the same layout work: {pending_work} grew to {longer_work}");
 }
+
+#[test]
+fn selecting_an_answer_does_not_restart_dock_layout() {
+    let mut h = reader();
+    let app = h.state_mut();
+    let (_, id) = app.active_ids().unwrap();
+    let mut turn = sent(0, app.session.get(id).unwrap().edit_generation());
+    let target = "Compare the measured signals.";
+    turn.result = Some(Ok(format!("> An observation.\n\n1. A wrapped explanation of the observations.\n\n{target}")));
+    app.reading_chat.conversations.entry((id, Service::Local)).or_default().turns.push(turn);
+    app.set_right(Some(RightPanel::ReadingChat));
+    h.run_steps(20);
+    let (from, to) = h
+        .output()
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text() == target => {
+                let rect = text.galley.rect.translate(text.pos.to_vec2());
+                Some((rect.left_center().lerp(rect.center(), 0.2), rect.center()))
+            }
+            _ => None,
+        })
+        .expect("the answer is visible");
+    h.hover_at(from);
+    h.step();
+    h.drag_at(from);
+    h.step();
+    // One pointer move is one normal UI frame. Allow a transition pass as selection begins.
+    const MOVES: u32 = 24;
+    let first_pass = h.ctx.cumulative_pass_nr();
+    for i in 1..=MOVES {
+        h.hover_at(from.lerp(to, i as f32 / MOVES as f32));
+        h.step();
+    }
+    let drag_passes = h.ctx.cumulative_pass_nr() - first_pass;
+    h.event(Event::PointerButton { pos: to, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    h.step();
+    assert!(h.ctx.plugin::<egui::text_selection::LabelSelectionState>().lock().has_selection());
+    assert!(drag_passes <= u64::from(MOVES) + 1, "a stable chat dock ran {drag_passes} layout passes for {MOVES} moves");
+    let settled = h.ctx.cumulative_pass_nr();
+    h.run_steps(12);
+    assert_eq!(h.ctx.cumulative_pass_nr() - settled, 12, "keeping the selected answer visible should take one pass per frame");
+}

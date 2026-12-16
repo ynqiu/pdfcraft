@@ -548,14 +548,19 @@ fn limited(text: &str, max_chars: usize) -> String {
 // The dock uses the same body/region ID for measuring at proposed sizes and for drawing.
 // Keep native egui widgets in each measurement out of the visible controls' input and focus state.
 fn dock_content(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
-    if ui.is_sizing_pass() || craft::ui::runtime::measure::active(ui.ctx()) {
-        let rect = ui.available_rect_before_wrap();
-        let proposal = [rect.left(), rect.top(), rect.right(), rect.bottom()].map(f32::to_bits);
-        let scope = egui::UiBuilder::new().id_salt(("reading-chat-measure", proposal)).sizing_pass().invisible();
-        ui.scope_builder(scope, content);
-    } else {
-        content(ui);
-    }
+    // The dock measures this region by its extent. Its hidden measurement widgets use
+    // different IDs from the interactive ones, so recording them as individual dock
+    // children would invalidate that measurement on every subsequent layout.
+    craft::ui::contract::Lazy::new("reading-chat-content", 0.0).show(ui, |ui| {
+        if ui.is_sizing_pass() || craft::ui::runtime::measure::active(ui.ctx()) {
+            let rect = ui.available_rect_before_wrap();
+            let proposal = [rect.left(), rect.top(), rect.right(), rect.bottom()].map(f32::to_bits);
+            let scope = egui::UiBuilder::new().id_salt(("reading-chat-measure", proposal)).sizing_pass().invisible();
+            ui.scope_builder(scope, content);
+        } else {
+            content(ui);
+        }
+    });
 }
 
 /// The dock reserves its footer before laying out the scrollable body.
