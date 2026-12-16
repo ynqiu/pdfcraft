@@ -7,10 +7,12 @@ use craft::keymap::CommandRef;
 use craft::ui::bars::{Bar, BarKind};
 use craft::ui::buttons::{CommandSearch, IconButton};
 use craft::ui::contract::{Bind, CollectionEvent, Pad, PopupKind, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Trigger};
+use craft::ui::docking::{DockGrid, DockSizes};
 use craft::ui::layout_components::Row;
 use craft::ui::menu::{HelpEntry, Menu, MenuItem};
 use craft::ui::patterns::panels::CommandPalette;
-use craft::ui::runtime::env::Env;
+use craft::ui::popover::Popover;
+use craft::ui::runtime::env::{Env, in_room};
 use craft::ui::tabs::{Tab, TabKind, TabStrip};
 
 use pdfcraft_engine::catalog::{Availability, TOOL_GROUPS};
@@ -61,7 +63,7 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         let search = || CommandSearch::new("view.palette", tl!("Find tools and commands"));
         let env = Env::of(ui);
         let mode_width: f32 = MODES.iter().map(|(_, label)| mode_tab(label).measure_in(ui, Proposal::Ideal).x).sum();
-        let button_width = IconButton::command(IconId::new("save"), "file.save").measure_in(ui, Proposal::Ideal).x;
+        let button_width = IconButton::command(IconId::new("info"), "file.properties").measure_in(ui, Proposal::Ideal).x;
         let header = crate::side_panels::top_editing_layout(app) && !hidden.window_ui && app.active_ids().is_some();
         let fields = header && !app.rail_controls_top;
         let gap = env.tokens.space.gap.row;
@@ -74,10 +76,19 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
             required += super::view_rail::header_field_width(ui) + 2.0 * gap;
         }
         let width = ui.available_width();
-        let compact_modes = header && width < required;
-        let document_buttons = if header { width >= required + 3.0 * (button_width + gap) } else { width >= 200.0 };
-        let trailing_docs = if document_buttons { 3.0 * (button_width + gap) } else { 0.0 };
-        let compact_search = width < required - button_width + search().measure_in(ui, Proposal::Ideal).x + trailing_docs;
+        let tools = crate::side_panels::header_toolbar(app);
+        let tools_width =
+            if tools { DockGrid::rail(crate::hotbar::rail_cells(app) + 1).resolved(&DockSizes::of_scope(ui)).width(u16::MAX) } else { 0.0 };
+        let show_info = width >= 200.0;
+        if show_info {
+            required += button_width + gap;
+        }
+        let fold_tools = tools && width < required + tools_width + gap;
+        if tools {
+            required += if fold_tools { button_width } else { tools_width } + gap;
+        }
+        let compact_modes = (header || tools) && width < required;
+        let compact_search = width < required - button_width + search().measure_in(ui, Proposal::Ideal).x;
         // A tab shows its tools panel. With the panel closed, no tab is selected, so the
         // framework can select the same workspace again by pointer, keyboard, or accessibility.
         let shown = MODES.iter().position(|(mode, _)| app.left_open() && *mode == app.mode);
@@ -98,11 +109,11 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                 } else {
                     search().show(ui);
                 }
-                // Production puts the search first and the document buttons at the right edge.
-                if document_buttons {
+                if show_info {
                     IconButton::command(IconId::new("info"), "file.properties").show(ui);
-                    IconButton::command(IconId::new("save"), "file.save").show(ui);
-                    IconButton::command(IconId::new("printer"), "print.dialog").show(ui);
+                }
+                if tools {
+                    editing_tools(app, ui, tools_width, fold_tools);
                 }
             })
             .show(ui, |ui, _| {
@@ -143,6 +154,32 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let entries = palette_entries(app, &ctx);
         CommandPalette::new(tl!("Find tools and commands"), &entries, Bind::bound(&mut app.palette_open)).show(ui);
+    }
+}
+
+/// Keep the rail on the trailing edge. When it doesn't fit, its opener reveals the same tool
+/// groups, custom commands and toolbar editor in a wrapped popover.
+fn editing_tools(app: &mut PdfCraftApp, ui: &mut egui::Ui, width: f32, folded: bool) {
+    let tokens = &Env::of(ui).tokens;
+    if folded {
+        let label = tl!("Toolbar");
+        let id = ui.scope_id().with("header-tools-popover");
+        let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+        let opener = IconButton::new(IconId::new("pencil")).label(label).popup(PopupKind::Dialog).expanded(open).show(ui);
+        if opener.clicked() {
+            open = !open;
+        }
+        Popover::new(label.to_owned(), Bind::bound(&mut open)).opened_by(&opener.response).show(ui, |ui, _| {
+            let w = width.min(ui.available_width());
+            ui.allocate_ui_with_layout(egui::vec2(w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| crate::hotbar::show_rail(app, ui));
+        });
+        ui.data_mut(|d| d.insert_temp(id, open));
+    } else {
+        let inset = tokens.space.gap.tight;
+        let trim = (tokens.space.pad.control - inset).max(0.0);
+        let height = tokens.size.rail.button + 2.0 * inset;
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+        in_room(ui, rect.expand2(egui::vec2(0.0, trim)), |ui| crate::hotbar::show_rail(app, ui));
     }
 }
 

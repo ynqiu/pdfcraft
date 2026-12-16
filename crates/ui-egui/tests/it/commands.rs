@@ -622,16 +622,17 @@ fn the_open_palette_holds_the_window() {
     let mut h = harness();
     let id = h.state().views[0].id;
     let rotation = |h: &Harness<'static, PdfCraftApp>| h.state().session.get(id).unwrap().info.pages[0].rotation;
-    let print_disabled =
-        |h: &Harness<'static, PdfCraftApp>| h.get_by_role_and_label(egui::accesskit::Role::Button, "Print…").accesskit_node().is_disabled();
+    let properties_disabled = |h: &Harness<'static, PdfCraftApp>| {
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Document properties…").accesskit_node().is_disabled()
+    };
     assert!(h.execute("page.rotate"));
     h.run_steps(3);
     assert_eq!(rotation(&h), 90);
-    assert!(!print_disabled(&h), "Print… is enabled with a document open");
+    assert!(!properties_disabled(&h), "Document properties is enabled with a document open");
     h.key_press_modifiers(Modifiers::COMMAND, Key::K);
     h.run_steps(3);
     assert!(palette_open(&h), "Ctrl+K opens the palette");
-    assert!(print_disabled(&h), "the toolbar's Print… is disabled under the palette");
+    assert!(properties_disabled(&h), "the toolbar's document properties button is disabled under the palette");
     for key in [Key::Z, Key::L, Key::Backslash] {
         h.key_press_modifiers(Modifiers::COMMAND, key);
         h.run_steps(3);

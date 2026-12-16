@@ -611,56 +611,39 @@ fn refresh_specs(app: &mut PdfCraftApp, ui: &Ui) {
     }
 }
 
-/// A full row of the user's tool groups and the customization button.
-fn page_toolbar_width(app: &PdfCraftApp, sizes: &DockSizes) -> f32 {
-    DockGrid::rail(crate::hotbar::rail_cells(app) + 1).resolved(sizes).width(u16::MAX)
+/// Whether the current document shows editing tools in the workspace header.
+pub(crate) fn header_toolbar(app: &PdfCraftApp) -> bool {
+    top_editing_layout(app) && toolbar_visible(app) && app.dock.layout().contains(&PanelId::Toolbar)
 }
 
-fn page_toolbar(app: &mut PdfCraftApp, ui: &mut Ui, rect: egui::Rect, width: f32, trim: f32) {
-    let tokens = &Env::of(ui).tokens;
-    ui.painter().rect_filled(rect, 0.0, craft::ui::style::rgba_color(tokens.color.surface.chrome));
-    let mut draw = |ui: &mut Ui| {
-        let start = ui.available_rect_before_wrap().left_top() + egui::vec2(((rect.width() - width) * 0.5).max(0.0), -trim);
-        let bounds = egui::Rect::from_min_size(start, egui::vec2(width, rect.height() + 2.0 * trim));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(bounds), |ui| crate::hotbar::show_rail(app, ui));
-    };
-    if width > rect.width() {
-        egui::ScrollArea::horizontal().id_salt("page-tools").auto_shrink([false, true]).show(ui, draw);
-    } else {
-        draw(ui);
-    }
+fn toolbar_visible(app: &PdfCraftApp) -> bool {
+    app.active_ids().is_some_and(|(i, _)| !app.views[i].organize) && !app.hotbar_hidden() && !(app.mode == Mode::AllTools && app.all_tools_full)
 }
 
-/// Lay out the tool row independently of the active tool's properties.
+/// The tool's properties stay at the edge of the page when the toolbar is in the window header.
 fn document_with_tools(app: &mut PdfCraftApp, ui: &mut Ui, rect: egui::Rect) {
+    if !crate::hotbar::has_tool_options(app) {
+        document_view(app, ui, rect);
+        return;
+    }
     let env = Env::of(ui);
     let tokens = &env.tokens;
     let inset = tokens.space.gap.tight;
-    let trim = (tokens.space.pad.control - inset).max(0.0);
-    let row = tokens.size.rail.button + 2.0 * inset;
-    let width = page_toolbar_width(app, &DockSizes::of_scope(ui));
-    let (header, body) = rect.split_top_bottom_at_y(rect.top() + row.min(rect.height()));
-    let has_options = crate::hotbar::has_tool_options(app);
-    let edge = rect.right() - row.min(rect.width() * 0.5);
-    let (bar, toggle) = header.split_left_right_at_x(if has_options { edge } else { rect.right() });
-    in_room(ui, bar, |ui| page_toolbar(app, ui, bar, width, trim));
-
-    let chrome = craft::ui::style::rgba_color(tokens.color.surface.chrome);
-    if has_options {
-        ui.painter().rect_filled(toggle, 0.0, chrome);
-        let collapsed = app.hotbar.options_collapsed;
-        let (icon, label) =
-            if collapsed { ("chevron_left", tl!("Show annotation settings")) } else { ("chevron_right", tl!("Hide annotation settings")) };
-        if IconButton::new(IconId::new(icon)).label(label).expanded(!collapsed).show_at(ui, toggle.shrink(inset)).clicked() {
-            app.hotbar.options_collapsed = !collapsed;
-        }
-    }
-
-    let (page, options) = body.split_left_right_at_x(if has_options && !app.hotbar.options_collapsed { edge } else { rect.right() });
+    let width = (tokens.size.rail.button + 2.0 * inset).min(rect.width() * 0.5);
+    let (narrowed, options) = rect.split_left_right_at_x(rect.right() - width);
+    let collapsed = app.hotbar.options_collapsed;
+    let page = if collapsed { rect } else { narrowed };
     in_room(ui, page, |ui| document_view(app, ui, page));
-    if options.width() > 0.0 {
-        ui.painter().rect_filled(options, 0.0, chrome);
-        in_room(ui, options, |ui| {
+    let (toggle, controls) = options.split_top_bottom_at_y(options.top() + width.min(options.height()));
+    let chrome = craft::ui::style::rgba_color(tokens.color.surface.chrome);
+    ui.painter().rect_filled(if collapsed { toggle } else { options }, 0.0, chrome);
+    let (icon, label) =
+        if collapsed { ("chevron_left", tl!("Show annotation settings")) } else { ("chevron_right", tl!("Hide annotation settings")) };
+    if IconButton::new(IconId::new(icon)).label(label).expanded(!collapsed).show_at(ui, toggle.shrink(inset)).clicked() {
+        app.hotbar.options_collapsed = !collapsed;
+    }
+    if !collapsed {
+        in_room(ui, controls, |ui| {
             egui::ScrollArea::vertical().id_salt("page-tool-properties").auto_shrink([false, false]).show(ui, |ui| {
                 ui.add_space(inset);
                 crate::hotbar::show_tool_options(app, ui);
@@ -835,8 +818,7 @@ pub fn dock(app: &mut PdfCraftApp, ui: &mut Ui) {
     // Full screen shows the document alone, and a document can hide the toolbars, the menu and the panels around it
     // in its tab (ISO 32000-2 Table 147); the tab strip stays, and F8 brings the rest back (`viewer_prefs`).
     let bare = app.full_screen_document() || app.hidden_interface().window_ui;
-    let organizing = app.active_ids().and_then(|(index, _)| app.views.get(index)).is_some_and(|view| view.organize);
-    let toolbar = active && !app.hotbar_hidden() && !organizing && !expanded;
+    let toolbar = toolbar_visible(app);
     let page_toolbar = top_editing_layout(app);
     let anchor = if page_toolbar { None } else { rail_anchor(app) };
     keep_toolbar_in_the_margin(app);
@@ -1610,30 +1592,56 @@ mod tests {
     }
 
     #[test]
-    fn page_toolbar_centers_one_compact_row_above_the_document() {
+    fn editing_tools_share_the_mode_row_and_fold_when_the_window_is_narrow() {
+        use egui::accesskit::Role;
+
         let mut h = harness(|app| {
             app.desktop_toolbar_layout = true;
             command(app, true, &json!({})).unwrap();
             let bytes = app.session.create_blank(300.0, 400.0, 1).unwrap();
             app.open_bytes(&egui::Context::default(), "blank.pdf", None, bytes.as_ref().clone()).unwrap();
+            app.views[0].interface.hidden.menubar = true;
         });
         for panel_open in [false, true] {
             show_panel(h.state_mut(), PanelId::Bookmarks, panel_open).unwrap();
             h.run_steps(5);
-            let button = |label| h.get_by_role_and_label(egui::accesskit::Role::Button, label).rect();
+            let button = |label| h.get_by_role_and_label(Role::Button, label).rect();
             let (select, edit) = (button("Select"), button("Edit toolbar"));
-            let viewport = h.state().views[0].viewport_rect();
-            assert!(select.right() < edit.left() && select.y_range().contains(edit.center().y), "first and last tools share a row");
-            assert!((select.union(edit).center().x - viewport.center().x).abs() < select.width(), "tools stay centered on the document");
-            assert!(select.bottom() <= viewport.top() && viewport.top() - select.bottom() < select.height(), "page follows the controls");
+            let mode = h.get_by_role_and_label(Role::Tab, "E-Sign").rect();
+            let info = button("Document properties…");
+            assert!(mode.right() <= info.left() && info.right() <= select.left() && select.right() < edit.left());
+            assert!(
+                mode.y_range().contains(select.center().y) && mode.y_range().contains(edit.center().y),
+                "one row: {mode:?}, {select:?}, {edit:?}"
+            );
+            assert!(h.ctx.content_rect().right() - edit.right() < edit.width(), "tools align to the window");
+            assert!(h.query_by_role_and_label(Role::Button, "Save").is_none() && h.query_by_role_and_label(Role::Button, "Print…").is_none());
+            let top = h.state().views[0].viewport_rect().top();
             show_panel(h.state_mut(), PanelId::Toolbar, false).unwrap();
             h.run_steps(4);
-            // Both frames keep the same header. The page's movement is the height of the entire tool row.
-            let height = viewport.top() - h.state().views[0].viewport_rect().top();
-            assert!(height >= select.height() && height <= select.height() * 4.0 / 3.0, "the whole row takes one button plus its padding: {height}");
+            assert!(h.query_by_role_and_label(Role::Button, "Select").is_none());
+            assert!((top - h.state().views[0].viewport_rect().top()).abs() < select.height(), "the toolbar does not reserve a second row");
             show_panel(h.state_mut(), PanelId::Toolbar, true).unwrap();
             h.run_steps(4);
         }
+
+        let width = crate::MIN_WINDOW_SIZE[0];
+        h.set_size(egui::vec2(width, 800.0));
+        h.run_steps(6);
+        let overflow = h.get_by_role_and_label(Role::Button, "Toolbar");
+        let rect = overflow.rect();
+        assert!(rect.right() <= width && rect.left() >= 0.0);
+        overflow.click();
+        h.run_steps(4);
+        let popup = h.get_by_role_and_label(Role::Dialog, "Toolbar");
+        let tool = popup.get_by_role_and_label(Role::Button, &crate::commands::control_label("comment.highlight"));
+        assert!(tool.rect().right() <= width && tool.rect().left() >= 0.0);
+        tool.click();
+        h.run_steps(4);
+        assert_eq!(h.state().quick_tool, crate::QuickTool::Comment(crate::comments::CommentTool::Highlight));
+        h.key_press(egui::Key::Escape);
+        h.run_steps(4);
+        assert!(h.query_by_role_and_label(Role::Dialog, "Toolbar").is_none());
     }
 
     #[test]

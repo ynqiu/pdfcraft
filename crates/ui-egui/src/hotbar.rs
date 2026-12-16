@@ -30,8 +30,8 @@ const SLOT_SELECT: SlotId = 0;
 const SLOT_HAND: SlotId = 1;
 const SLOT_CROP: SlotId = 2;
 const SLOT_PAGE_ANNOTATION: SlotId = 3;
-const PAGE_ANNOTATIONS: [comments::CommentTool; 3] =
-    [comments::CommentTool::TextBox, comments::CommentTool::Highlight, comments::CommentTool::Underline];
+const PAGE_ANNOTATIONS: [comments::CommentTool; 4] =
+    [comments::CommentTool::TextBox, comments::CommentTool::Highlight, comments::CommentTool::Underline, comments::CommentTool::StrikeOut];
 /// The first comment group's slot; group `g` is `SLOT_COMMENT + g`.
 const SLOT_COMMENT: SlotId = 10;
 const SLOT_EDIT_TEXT: SlotId = 20;
@@ -151,14 +151,21 @@ fn slots_with(app: &PdfCraftApp, user: &[String]) -> Vec<ToolSlot<String>> {
     slots.push(ToolSlot::ending_group(SLOT_CROP, vec![rail_tool(TOOL_CROP)]));
     let groups = comments::GROUPS.len();
     for (g, tools) in comments::GROUPS.iter().enumerate() {
-        let tools = tools.iter().filter(|tool| !page_toolbar || !PAGE_ANNOTATIONS.contains(tool)).map(|tool| rail_tool(tool.command())).collect();
+        // The desktop row has direct text markup buttons and a drawing flyout. Other
+        // comment tools remain in the tool drawer and can be pinned individually.
+        if page_toolbar && !tools.contains(&comments::CommentTool::Ink) {
+            continue;
+        }
+        let tools = tools.iter().map(|tool| rail_tool(tool.command())).collect();
         let id = SLOT_COMMENT + g as SlotId;
         slots.push(if g + 1 == groups { ToolSlot::ending_group(id, tools) } else { ToolSlot::new(id, tools) });
     }
     if app.mode == Mode::Edit || app.quick_tool == QuickTool::EditText {
         slots.push(ToolSlot::new(SLOT_EDIT_TEXT, vec![rail_tool(TOOL_EDIT_TEXT)]));
     }
-    slots.push(ToolSlot::ending_group(SLOT_FILL, FILL_TOOLS.iter().map(|tool| rail_tool(tool.command())).collect()));
+    if !page_toolbar {
+        slots.push(ToolSlot::ending_group(SLOT_FILL, FILL_TOOLS.iter().map(|tool| rail_tool(tool.command())).collect()));
+    }
     for (i, id) in user.iter().enumerate() {
         slots.push(ToolSlot::new(SLOT_USER + i as SlotId, vec![rail_tool(id)]));
     }
@@ -653,13 +660,20 @@ mod tests {
         app.desktop_toolbar_layout = true;
         app.apply_settings(&old.settings_snapshot());
         let slots = slots(&app);
+        let drawer = drawer_groups();
         for tool in comments::ALL {
             let available: Vec<_> = slots.iter().filter(|slot| slot.tools.iter().any(|item| item.id == tool.command())).collect();
-            assert_eq!(available.len(), 1, "one place for {} on the page toolbar", tool.command());
+            assert!(drawer.iter().flat_map(|group| &group.tools).any(|item| item.id == tool.command()), "the drawer includes {}", tool.command());
             if PAGE_ANNOTATIONS.contains(&tool) {
+                assert_eq!(available.len(), 1, "one place for {} on the page toolbar", tool.command());
                 assert_eq!(available[0].tools.len(), 1, "{} takes one click", tool.command());
+            } else if comments::GROUPS.iter().any(|group| group.contains(&comments::CommentTool::Ink) && group.contains(&tool)) {
+                assert_eq!(available.len(), 1, "the drawing flyout includes {}", tool.command());
+            } else {
+                assert!(available.is_empty(), "the compact row omits {}", tool.command());
             }
         }
+        assert!(slots.iter().all(|slot| slot.id != SLOT_FILL));
         let position = |id| slots.iter().position(|slot| slot.tools.iter().any(|tool| tool.id == id)).unwrap();
         assert!(position("edit.undo") < position("comment.underline"), "the saved buttons keep their order");
         assert_eq!(app.hotbar.tools, old.hotbar.tools);
