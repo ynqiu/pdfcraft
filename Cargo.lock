@@ -6719,6 +6719,7 @@ dependencies = [
  "craft-jsonc",
  "craft-keymap",
  "craft-markdown",
+ "craft-math",
  "craft-menu",
  "craft-quit",
  "craft-ui",

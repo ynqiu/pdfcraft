@@ -10,6 +10,8 @@ A native PDF reader for macOS that lets you discuss a paper while you read it. A
 2. Choose what to share. **Full document** is checked by default and sends the text the app can extract, labeled by page number. Clear it to ask about the current page, or select a passage on that page to ask about just that text. For a scanned page, run OCR first or clear **Full document** and attach the page image.
 3. Type your question and press **Return** to send. **Shift+Return** starts a new line. After a single-page answer, click its page reference to jump back to the passage.
 
+Replies can include inline and display equations. The reader typesets supported LaTeX when it opens a saved conversation, too. Use **Copy answer** to copy the original Markdown and LaTeX.
+
 To ask about a screenshot, copy it and press **⌘V** in the question box. Attach up to four screenshots per message and click **×** on a preview to remove it. You can send images on their own for an explanation or add a question alongside them. Choose a model that supports images.
 
 Type `/` in the question box to see the reading commands.

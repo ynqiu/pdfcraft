@@ -491,7 +491,12 @@ mod tests {
                     image: false,
                 },
                 result: Some(Ok((turn * 64..(turn + 1) * 64)
-                    .map(|n| format!("**Marker {n:03}.** A short sentence."))
+                    .map(|n| {
+                        if n == 63 {
+                            return format!("**Marker {n:03}.** The measured variable is $z_i$.");
+                        }
+                        format!("**Marker {n:03}.** A short sentence.")
+                    })
                     .collect::<Vec<_>>()
                     .join("\n\n"))),
             })
@@ -548,6 +553,7 @@ mod tests {
         for n in 3..=124 {
             assert!(text.contains(&format!("Marker {n:03}.")), "omitted paragraph {n}");
         }
+        assert!(text.contains('z'), "copy should retain the equation in the offscreen paragraph");
     }
 
     #[test]

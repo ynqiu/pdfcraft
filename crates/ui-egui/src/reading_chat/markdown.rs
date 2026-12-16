@@ -1,4 +1,6 @@
 //! Native presentation of model answers. The archive, model context and Copy answer retain the source.
+mod equation;
+mod math_source;
 mod plain;
 mod table;
 
@@ -34,10 +36,15 @@ pub(super) struct Measurements {
 
 impl ComputerMut<&str, Arc<Answer>> for Parse {
     fn compute(&mut self, source: &str) -> Arc<Answer> {
-        let prepared = cjk_boundaries(source);
-        let mut flow = craft_markdown::parse(prepared.as_ref().map_or(source, |(s, _)| s.as_str()));
+        let math = math_source::prepare(source);
+        let markdown = math.as_ref().map_or(source, |m| m.markdown.as_str());
+        let prepared = cjk_boundaries(markdown);
+        let mut flow = craft_markdown::parse(prepared.as_ref().map_or(markdown, |(s, _)| s.as_str()));
         if let Some((_, marker)) = prepared {
             strip_boundaries(&mut flow.blocks, marker);
+        }
+        if let Some(math) = math {
+            math.restore(&mut flow.blocks);
         }
         // A plain reply retains the original line breaks, selectable as a single block.
         let plain = flow.blocks.iter().all(|b| {
@@ -275,14 +282,31 @@ fn inlines(ui: &mut Ui, paragraph: &Para, header: bool) {
         Some(_) => 17.0,
         None => 15.0,
     };
-    let with_links = paragraph.inlines.iter().any(|i| matches!(i, Inline::Text(_, f) if f.link.is_some()));
+    let mixed_widgets = paragraph.inlines.iter().any(|i| match i {
+        Inline::Text(_, fmt) => fmt.link.is_some(),
+        Inline::Equation { .. } => true,
+        _ => false,
+    });
     let draw = |ui: &mut Ui| {
         let mut job = LayoutJob::default();
-        for i in &paragraph.inlines {
+        for (index, i) in paragraph.inlines.iter().enumerate() {
             let default_fmt = Fmt::default();
             let (text, fmt) = match i {
                 Inline::Text(text, fmt) => (text, fmt),
                 Inline::Image(img) => (&img.alt, &default_fmt),
+                Inline::Equation { linear, display } => {
+                    if !job.is_empty() {
+                        selectable_label(ui, Label::new(std::mem::take(&mut job)).wrap());
+                    }
+                    if *display && index > 0 {
+                        ui.end_row();
+                    }
+                    equation::show(ui, linear, *display, size);
+                    if *display && index + 1 < paragraph.inlines.len() {
+                        ui.end_row();
+                    }
+                    continue;
+                }
                 _ => continue,
             };
             let url = fmt.link.as_deref().and_then(|s| pdfcraft_engine::links::document_url(s).ok());
@@ -317,7 +341,7 @@ fn inlines(ui: &mut Ui, paragraph: &Para, header: bool) {
             selectable_label(ui, Label::new(job).wrap());
         }
     };
-    if with_links {
+    if mixed_widgets {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
             draw(ui);
