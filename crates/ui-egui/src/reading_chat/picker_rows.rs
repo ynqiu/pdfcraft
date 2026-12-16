@@ -23,6 +23,24 @@ pub(super) fn catalog_scroll(ui: &Ui, salt: &'static str) -> egui::ScrollArea {
     egui::ScrollArea::vertical().id_salt(salt).min_scrolled_height(height).max_height(height)
 }
 
+/// A menu whose contents can grow after an asynchronous model lookup finishes.
+pub(super) fn settings_dropdown(ui: &mut Ui, label: &str, text: String, options: impl FnOnce(&mut Ui)) -> Response {
+    let width = ui.available_width();
+    let button = egui::Button::new(text).right_text("⌄").truncate();
+    let response = ui.add_sized([width, ui.spacing().interact_size.y], button).accessible_name(label);
+    let open = egui::Popup::menu(&response)
+        .width(width)
+        .accessible_name(label)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(options)
+        .is_some();
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_has_popup(egui::accesskit::HasPopup::Menu);
+        node.set_expanded(open);
+    });
+    response
+}
+
 pub(super) fn action(ui: &mut Ui, label: &str) -> Response {
     row(ui, label, Kind::Action, TextWrapMode::Wrap)
 }

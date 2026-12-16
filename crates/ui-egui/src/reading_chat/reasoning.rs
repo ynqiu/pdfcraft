@@ -116,6 +116,9 @@ impl ReadingChat {
             if let Some(hint) = hint {
                 ui.add(egui::Label::new(hint).wrap());
             }
+            if change.is_some() && !in_menu {
+                ui.close();
+            }
         };
         let text = format!("{label} · {current}");
         // egui menus share an active popup. Keep the effort options inside the model menu
@@ -123,7 +126,7 @@ impl ReadingChat {
         let response = if in_menu {
             egui::CollapsingHeader::new(text).id_salt("reading-effort-options").show(ui, &mut options).header_response
         } else {
-            egui::ComboBox::from_id_salt("reading-reasoning-effort").width(ui.available_width()).selected_text(text).show_ui(ui, options).response
+            super::picker_rows::settings_dropdown(ui, label, text, options)
         }
         .accessible_name(label);
         ui.ctx().accesskit_node_builder(response.id, |node| node.set_value(current));

@@ -224,18 +224,12 @@ impl Client {
         if self.kind == Kind::Codex {
             ui.label(tl!("Codex model"));
             let selected = if self.model.trim().is_empty() { tl!("Default model") } else { self.model.trim() };
-            let response =
-                egui::ComboBox::from_id_salt("codex-settings-catalog").width(ui.available_width()).selected_text(selected).show_ui(ui, |ui| {
-                    let model = super::model_picker::codex_choices(ui, self, true);
-                    if model.is_some() {
-                        ui.close();
-                    }
-                    model
-                });
-            response.response.accessible_name(tl!("Codex model"));
-            if let Some(Some(model)) = response.inner {
-                self.model = model;
-            }
+            super::picker_rows::settings_dropdown(ui, tl!("Codex model"), selected.to_owned(), |ui| {
+                if let Some(model) = super::model_picker::codex_choices(ui, self, true) {
+                    self.model = model;
+                    ui.close();
+                }
+            });
             ui.collapsing(tl!("Enter a model ID manually"), |ui| {
                 connection::setting(ui, tl!("Model ID"), tl!("Enter the provider’s model ID"), &mut self.model, 128, None);
             });
