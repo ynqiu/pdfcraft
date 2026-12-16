@@ -1,4 +1,7 @@
 //! Native presentation of model answers. The archive, model context and Copy answer retain the source.
+mod plain;
+mod table;
+
 use std::sync::Arc;
 
 use craft_flow::{FBlock, FTable, Fmt, Inline, Kind, ListInfo, Para};
@@ -10,7 +13,7 @@ use egui::{FontId, Frame, Label, RichText, Stroke, Ui};
 struct Parse;
 
 enum Answer {
-    Plain,
+    Plain(plain::PlainAnswer),
     Markdown { blocks: Vec<Block>, fingerprint: u64 },
 }
 
@@ -24,6 +27,7 @@ enum Block {
 pub(super) struct Measurements {
     fingerprint: Option<u64>,
     sizes: Vec<egui::Vec2>,
+    tables: std::collections::HashMap<usize, table::Measurements>,
 }
 
 impl ComputerMut<&str, Arc<Answer>> for Parse {
@@ -45,7 +49,11 @@ impl ComputerMut<&str, Arc<Answer>> for Parse {
             .filter_map(|i| if let Inline::Text(s, _) = i { Some(s) } else { None })
             .flat_map(|s| s.split_whitespace())
             .eq(source.split_whitespace());
-        Arc::new(if plain { Answer::Plain } else { Answer::Markdown { blocks: group_blocks(flow.blocks), fingerprint: egui::util::hash(source) } })
+        Arc::new(if plain {
+            Answer::Plain(Default::default())
+        } else {
+            Answer::Markdown { blocks: group_blocks(flow.blocks), fingerprint: egui::util::hash(source) }
+        })
     }
 }
 
@@ -165,12 +173,11 @@ fn group_blocks(blocks: Vec<FBlock>) -> Vec<Block> {
 pub(super) fn show(ui: &mut Ui, source: &str, measured: &mut Measurements, visible: Option<egui::Rect>) {
     let answer = ui.memory_mut(|memory| Arc::clone(memory.caches.cache::<FrameCache<Arc<Answer>, Parse>>().get(source)));
     match answer.as_ref() {
-        Answer::Plain => {
-            ui.add(Label::new(answer_layout(source, ui.visuals().text_color())).wrap().selectable(true));
-        }
+        Answer::Plain(plain) => plain.show(ui, source),
         Answer::Markdown { blocks, fingerprint } => {
             if measured.fingerprint != Some(*fingerprint) {
                 measured.sizes.clear();
+                measured.tables.clear();
                 measured.fingerprint = Some(*fingerprint);
             }
             for (index, block) in blocks.iter().enumerate() {
@@ -183,7 +190,7 @@ pub(super) fn show(ui: &mut Ui, source: &str, measured: &mut Measurements, visib
                         continue;
                     }
                 }
-                let size = ui.push_id(index, |ui| show_block(ui, block)).response.rect.size();
+                let size = ui.push_id(index, |ui| show_block(ui, block, measured, index, visible)).response.rect.size();
                 if let Some(old) = measured.sizes.get_mut(index) {
                     *old = size;
                 } else {
@@ -194,9 +201,9 @@ pub(super) fn show(ui: &mut Ui, source: &str, measured: &mut Measurements, visib
     }
 }
 
-fn show_block(ui: &mut Ui, block: &Block) {
+fn show_block(ui: &mut Ui, block: &Block, measured: &mut Measurements, index: usize, visible: Option<egui::Rect>) {
     match block {
-        Block::Table(table) => table_ui(ui, table),
+        Block::Table(table) => table::show(ui, table, measured.tables.entry(index).or_default(), visible),
         Block::Code(code) => {
             Frame::new().inner_margin(7).corner_radius(4).fill(ui.visuals().code_bg_color).show(ui, |ui| {
                 ui.add(Label::new(RichText::new(code).monospace()).wrap().selectable(true));
@@ -240,29 +247,9 @@ fn list_marker(numbers: &mut Vec<Option<u32>>, list: Option<ListInfo>) -> Option
     Some((depth, marker))
 }
 
-fn table_ui(ui: &mut Ui, table: &FTable) {
-    let cols = table.rows.first().map_or(1, |r| r.len().max(1));
-    let col_width = (ui.available_width() / cols as f32 - ui.spacing().item_spacing.x).max(64.0);
-    egui::ScrollArea::horizontal().id_salt("answer-table-scroll").auto_shrink([false, true]).show(ui, |ui| {
-        egui::Grid::new(ui.scope_id().with("answer-table")).striped(true).min_col_width(col_width).max_col_width(col_width).show(ui, |ui| {
-            for row in &table.rows {
-                for cell in row {
-                    ui.vertical(|ui| {
-                        ui.set_width(col_width);
-                        for block in &cell.blocks {
-                            if let FBlock::Para(p) = block {
-                                inlines(ui, p, cell.header);
-                            }
-                        }
-                    });
-                }
-                ui.end_row();
-            }
-        });
-    });
-}
-
 fn inlines(ui: &mut Ui, paragraph: &Para, header: bool) {
+    #[cfg(test)]
+    super::selection_tests::PARAGRAPH_LAYOUTS.with(|count| count.set(count.get() + 1));
     let heading = match paragraph.kind {
         Kind::Heading(n) => Some(n),
         Kind::Title => Some(1),
@@ -325,19 +312,6 @@ fn inlines(ui: &mut Ui, paragraph: &Para, header: bool) {
         draw(ui);
     }
 }
-/// Keep the original text in one selectable label. Blank lines separate paragraphs without
-/// taking a second full line of leading; single newlines still preserve lists and line breaks.
-fn answer_layout(answer: &str, ink: egui::Color32) -> LayoutJob {
-    let body = TextFormat { font_id: egui::FontId::proportional(15.0), color: ink, line_height: Some(23.0), ..Default::default() };
-    let paragraph_gap = TextFormat { line_height: Some(7.0), ..body.clone() };
-    let mut job = LayoutJob::default();
-    for line in answer.split_inclusive('\n') {
-        let format = if line.trim_end_matches(['\r', '\n']).is_empty() { &paragraph_gap } else { &body };
-        job.append(line, 0.0, format.clone());
-    }
-    job
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

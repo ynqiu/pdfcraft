@@ -29,6 +29,15 @@ impl Default for Harnesses {
 }
 
 impl Harnesses {
+    #[cfg(test)]
+    pub(super) fn unavailable() -> Self {
+        let mut clients = Self::default();
+        for client in [&mut clients.codex, &mut clients.claude, &mut clients.opencode] {
+            client.checked = true;
+        }
+        clients
+    }
+
     pub(super) fn discover(&mut self) {
         for client in [&mut self.codex, &mut self.claude, &mut self.opencode] {
             client.discover();

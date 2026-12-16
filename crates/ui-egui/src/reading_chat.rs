@@ -16,6 +16,8 @@ mod paper_search;
 mod picker_rows;
 mod remote_models;
 mod request_images;
+#[cfg(test)]
+mod selection_tests;
 mod slash;
 mod transcript;
 mod zotero_access;
@@ -904,7 +906,7 @@ fn submit(app: &mut PdfCraftApp, ctx: &egui::Context, id: DocId, source: Source,
 mod tests {
     use super::*;
 
-    fn sent(page: usize, generation: u64) -> Turn {
+    pub(super) fn sent(page: usize, generation: u64) -> Turn {
         Turn {
             measured_row: Default::default(),
             saved_id: None,

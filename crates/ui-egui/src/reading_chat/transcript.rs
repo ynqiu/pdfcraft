@@ -64,7 +64,7 @@ impl Conversation {
                     }
                     let viewport = ui.clip_rect();
                     let visible = viewport.expand2(egui::vec2(0.0, ui.spacing().interact_size.y));
-                    let focused = ui.memory(|m| m.focused());
+                    let (focused, screen_reader) = ui.memory(|m| (m.focused(), m.options.screen_reader));
                     // Selection and keyboard traversal may span widgets outside the current view.
                     let (keyboard_access, press_origin) = ui.input(|i| {
                         (
@@ -81,7 +81,7 @@ impl Conversation {
                         }
                         let mut measured = turn.measured_row.borrow_mut();
                         let has_focus = focused.is_some() && focused == measured.as_ref().and_then(|r| r.focus);
-                        let cull = !has_focus && !keyboard_access && !keep_selection;
+                        let cull = !screen_reader && !has_focus && !keyboard_access && !keep_selection;
                         if let Some(row) = measured.as_ref() {
                             let top = ui.next_widget_position().y;
                             if cull && (top > visible.bottom() || top + row.size.y < visible.top()) {
@@ -313,6 +313,9 @@ mod tests {
         fixture.drag_hold_at(outside, start - outside);
         assert!(fixture.ctx().widget_rect_last_pass(end_id).is_none(), "dragging from outside must leave the distant link uninstantiated");
         fixture.release_at(start);
+        fixture.ctx().options_mut(|o| o.screen_reader = true);
+        fixture.idle(2);
+        assert!(fixture.ctx().widget_rect_last_pass(end_id).is_some(), "screen reader navigation needs the complete transcript");
     }
 
     #[test]

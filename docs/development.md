@@ -28,6 +28,30 @@ the low-disk artifacts, run `cargo clean --profile low-disk`.
 Building PdfCraft requires Rust 1.95 or later: the UI crate and its `egui` and `craft-ui`
 dependencies need it, and the workspace `rust-version` states the same minimum.
 
+## PDF text selection with the reading assistant open
+
+Run the interaction regression when changing the reading assistant, the dock, or PDF selection.
+It also runs in the normal UI crate test suite.
+
+```sh
+cargo test -p pdfcraft-ui-egui --lib pdf_text_drag_keeps_sidebar_layout_bounded -- --nocapture
+```
+
+The test drags across PDF glyphs with the sidebar closed, with a long reply visible, and with a
+reply pending. It checks the selected text and counts paragraph layouts during the drag.
+It then adds a longer offscreen prefix to the same reply and repeats the pending drag with
+the same text visible at the bottom of the sidebar.
+It prints the median and 90th percentile time for processing a pointer move and its application
+frame. These measurements use a synthetic PDF and require no model account.
+
+For new sidebar features, keep work triggered by a PDF pointer move proportional to the visible
+controls. Reuse measurements across frames and invalidate them when the content, width, or fonts
+change. Preserve text selection, keyboard traversal, and the complete widget tree in screen
+reader mode. Exercise the new content in this regression if it adds a different kind of layout work.
+For a native timing comparison, use the same page, zoom, window size, and reply in both builds.
+Alternate build order after warm-up and compare the slower frames as well as the median.
+Measure model response time separately.
+
 ## Annotation tool pin
 
 The annotation quick bar's **Keep tool selected** pin is a shared preference, stored as the

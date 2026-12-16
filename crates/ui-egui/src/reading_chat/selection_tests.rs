@@ -1,0 +1,122 @@
+//! Exercise a real page selection while the reading assistant shares its window.
+use std::cell::Cell;
+use std::time::{Duration, Instant};
+
+use egui::{Event, Modifiers, PointerButton};
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+
+use super::{PdfCraftApp, Service, harness::Harnesses, tests::sent};
+use crate::RightPanel;
+
+thread_local! {
+    // Count the actual paragraph widget/layout path, including widgets clipped before paint.
+    pub(super) static PARAGRAPH_LAYOUTS: Cell<usize> = const { Cell::new(0) };
+}
+
+fn reader() -> Harness<'static, PdfCraftApp> {
+    let pdf = pdfcraft_testkit::Pdf::new()
+        .obj("<< /Type /Catalog /Pages 2 0 R >>")
+        .obj("<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+        .obj("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 420 540] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>")
+        .obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+        .stream("", b"BT /F1 14 Tf 48 396 Td (Drag selection across these words.) Tj ET")
+        .build();
+    Harness::builder().with_size(egui::vec2(1400., 900.)).with_step_dt(1. / 60.).build_eframe(move |cc| {
+        PdfCraftApp::install_runtime(&cc.egui_ctx);
+        let mut app = PdfCraftApp::for_unit_tests();
+        app.reading_chat.harnesses = Harnesses::unavailable();
+        app.reading_chat.models.asked = true;
+        app.set_option(&cc.egui_ctx, "left", "closed").unwrap();
+        app.open_bytes(&cc.egui_ctx, "selection.pdf", None, pdf).unwrap();
+        app.set_right(None);
+        app
+    })
+}
+
+fn drag(h: &mut Harness<'static, PdfCraftApp>, scenario: &str) -> (String, usize) {
+    h.state_mut().views[0].clear_selection();
+    h.run_steps(30); // Settle dock geometry and separate the successive presses from a double-click.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while h.state().views[0].glyph_screen_pos(0, 25).is_none() || h.state().render_pending() {
+        assert!(Instant::now() < deadline, "the generated page and its text layer must be ready for the drag");
+        h.step();
+        std::thread::yield_now();
+    }
+    let glyph = |index| h.state().views[0].glyph_screen_pos(0, index).unwrap();
+    let (start, end) = (glyph(0), glyph(25));
+    h.hover_at(start);
+    h.step();
+    h.drag_at(start);
+    h.step();
+    let mut times = Vec::new();
+    let mut most_paragraphs = 0;
+    let mut halfway_selection = None;
+    for position in 1..=24 {
+        PARAGRAPH_LAYOUTS.with(Cell::take);
+        h.hover_at(start.lerp(end, position as f32 / 24.));
+        let begin = Instant::now();
+        h.step(); // One queued PointerMoved and the full application frame that consumes it.
+        times.push(begin.elapsed());
+        most_paragraphs = most_paragraphs.max(PARAGRAPH_LAYOUTS.with(Cell::get));
+        if position == 12 {
+            halfway_selection = h.state().views[0].selected_text();
+        }
+    }
+    h.event(Event::PointerButton { pos: end, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    h.step();
+    times.sort_unstable();
+    let percentile = |p: usize| times[(p * times.len()).div_ceil(100) - 1];
+    eprintln!("{scenario}: pointer-move frame p50 {:?}, p90 {:?}, peak paragraph layouts {most_paragraphs}", percentile(50), percentile(90));
+    let selected = h.state().views[0].selected_text().expect("the real pointer drag must select page text");
+    let halfway = halfway_selection.expect("the page must extend its selection before the pointer is released");
+    assert!(!halfway.is_empty() && selected.starts_with(&halfway) && selected.len() > halfway.len());
+    (selected, most_paragraphs)
+}
+
+#[test]
+fn pdf_text_drag_keeps_sidebar_layout_bounded() {
+    let mut h = reader();
+    let (expected, closed_work) = drag(&mut h, "closed sidebar");
+    assert!(expected.contains("selection across"), "select the words painted on the PDF");
+    assert_eq!(closed_work, 0, "the hidden transcript should do no layout work");
+
+    const PARAGRAPHS: usize = 128;
+    let app = h.state_mut();
+    let (_, id) = app.active_ids().unwrap();
+    let revision = app.session.get(id).unwrap().edit_generation();
+    let mut reply = sent(0, revision);
+    let visible_tail: String = (0..PARAGRAPHS).map(|i| format!("**Finding {i}**. Compare the reported results.\n\n")).collect();
+    reply.result = Some(Ok(visible_tail.clone()));
+    let chat_key = (id, Service::Local);
+    app.reading_chat.conversations.entry(chat_key).or_default().turns.push(reply);
+    app.set_right(Some(RightPanel::ReadingChat));
+    let (selected, history_work) = drag(&mut h, "long Markdown reply");
+    assert_eq!(selected, expected);
+    let last_finding = format!("Finding {}", PARAGRAPHS - 1);
+    assert!(h.query_all_by_label_contains(&last_finding).next().is_some());
+
+    // Hold an unanswered request in memory. Its visible pending turn shares the viewport with the previous reply.
+    let (_sender, receiver) = std::sync::mpsc::channel();
+    let chat = h.state_mut().reading_chat.conversations.get_mut(&chat_key).unwrap();
+    let mut pending = sent(0, revision);
+    pending.created_ms = 1;
+    chat.turns.push(pending);
+    chat.pending = Some(receiver);
+    let (selected, pending_work) = drag(&mut h, "waiting for a reply");
+    assert_eq!(selected, expected);
+    assert!(h.state().reading_chat.conversations[&chat_key].pending.is_some());
+    assert!(h.query_all_by_label_contains(&last_finding).next().is_some());
+    for work in [history_work, pending_work] {
+        assert!(work < PARAGRAPHS / 2, "dragging should lay out only the visible part of the long reply, observed {work} of {PARAGRAPHS}");
+    }
+
+    let mut longer_reply = sent(0, revision);
+    let prefix = "**Earlier finding**. Compare the reported results.\n\n".repeat(3 * PARAGRAPHS);
+    longer_reply.result = Some(Ok(prefix + &visible_tail));
+    h.state_mut().reading_chat.conversations.get_mut(&chat_key).unwrap().turns[0] = longer_reply;
+    let (selected, longer_work) = drag(&mut h, "waiting with four times the history");
+    assert_eq!(selected, expected);
+    assert!(h.query_all_by_label_contains(&last_finding).next().is_some());
+    assert!(longer_work <= pending_work + 1, "the same visible tail should require the same layout work: {pending_work} grew to {longer_work}");
+}
