@@ -34,6 +34,9 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+#[cfg(all(pdfcraft_ai_release, debug_assertions))]
+compile_error!("AI release packages require debug assertions to be disabled in the release profile");
+
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -339,7 +342,7 @@ fn main() -> eframe::Result {
     }));
     let mut startup = startup::Arguments::parse_for_profile(raw_args.into_iter().map(|a| a.to_string_lossy().into_owned()), is_nightly());
     if startup.version {
-        return print_and_exit(&format!("pdfcraft {}", pdfcraft_engine::build_info::version()));
+        return print_and_exit(&format!("pdfcraft {}", pdfcraft_engine::build_info::version_reported(Some(built_version()))));
     }
     if startup.help {
         return print_and_exit(USAGE);

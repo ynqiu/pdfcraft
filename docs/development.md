@@ -28,6 +28,21 @@ the low-disk artifacts, run `cargo clean --profile low-disk`.
 Building PdfCraft requires Rust 1.95 or later: the UI crate and its `egui` and `craft-ui`
 dependencies need it, and the workspace `rust-version` states the same minimum.
 
+## Building an AI Reader release
+
+Set `PDFCRAFT_AI_RELEASE` to the release tag without its leading `v`. The base must match
+the workspace version. These commands build and verify an Apple silicon release on an
+Apple silicon Mac.
+
+```sh
+PDFCRAFT_AI_RELEASE=0.23.1-ai.4 cargo build --release --locked -p pdfcraft
+./target/release/pdfcraft --version
+```
+
+Use the resulting release executable in the app bundle. Check that the packaged
+executable and Help ▸ About both show the tag's full version before publishing the DMG.
+AI release builds require the stable channel and disabled debug assertions.
+
 ## PDF text selection with the reading assistant open
 
 Run the interaction regression when changing the reading assistant, the dock, or PDF selection.

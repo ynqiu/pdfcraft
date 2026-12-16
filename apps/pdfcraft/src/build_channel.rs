@@ -1,4 +1,19 @@
-//! The build-time nightly identity shared by the build script and its pure regression tests.
+//! Build identities shared by the desktop build script and its regression tests.
+
+pub fn ai_release_version<'a>(version: &'a str, base: &str, nightly: bool, profile: &str) -> Result<&'a str, &'static str> {
+    if nightly {
+        return Err("PDFCRAFT_AI_RELEASE requires a stable build channel");
+    }
+    if profile != "release" {
+        return Err("build AI release packages with cargo build --release");
+    }
+    let serial = version.strip_prefix(base).and_then(|suffix| suffix.strip_prefix("-ai."));
+    if serial.is_some_and(|n| !n.is_empty() && (n == "0" || !n.starts_with('0')) && n.bytes().all(|b| b.is_ascii_digit())) {
+        Ok(version)
+    } else {
+        Err("PDFCRAFT_AI_RELEASE must match the workspace version followed by -ai.N")
+    }
+}
 
 pub fn is_nightly_version(version: &str) -> bool {
     let Some((base, suffix)) = version.split_once("-nightly.") else { return false };
@@ -21,7 +36,18 @@ pub fn windows_icon_path(nightly: bool) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_nightly_version, windows_icon_path};
+    use super::{ai_release_version, is_nightly_version, windows_icon_path};
+
+    #[test]
+    fn ai_package_identity_is_bound_to_its_base_version_channel_and_profile() {
+        let release = "1.2.3-ai.12";
+        assert_eq!(ai_release_version(release, "1.2.3", false, "release"), Ok(release));
+        assert!(ai_release_version(release, "1.2.3", false, "debug").is_err());
+        assert!(ai_release_version(release, "1.2.3", true, "release").is_err());
+        for invalid in ["1.2.30-ai.12", "1.2.3", "1.2.3-ai.", "1.2.3-ai.01", "1.2.3-ai.1\ncargo:rustc-cfg=x"] {
+            assert!(ai_release_version(invalid, "1.2.3", false, "release").is_err());
+        }
+    }
 
     #[test]
     fn windows_resource_uses_the_flavor_specific_icon_without_changing_stable() {

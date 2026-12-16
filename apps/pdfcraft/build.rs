@@ -32,7 +32,9 @@ fn main() {
     println!("cargo:rerun-if-env-changed=PDFCRAFT_REQUIRE_WINRES");
     println!("cargo:rerun-if-env-changed=PDFCRAFT_BUILD_SHA");
     println!("cargo:rerun-if-env-changed=PDFCRAFT_BUILD_CHANNEL");
+    println!("cargo:rerun-if-env-changed=PDFCRAFT_AI_RELEASE");
     println!("cargo:rerun-if-env-changed=PDFCRAFT_VERSION");
+    println!("cargo:rustc-check-cfg=cfg(pdfcraft_ai_release)");
     println!("cargo:rustc-check-cfg=cfg(pdfcraft_nightly_v1)");
     let nightly = match std::env::var("PDFCRAFT_BUILD_CHANNEL").as_deref() {
         Ok("nightly-v1") => {
@@ -46,7 +48,20 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let built_version = if nightly {
+    let base = env!("CARGO_PKG_VERSION");
+    let built_version = if let Some(release) = std::env::var_os("PDFCRAFT_AI_RELEASE") {
+        let profile = std::env::var("PROFILE").unwrap_or_default();
+        match build_channel::ai_release_version(release.to_str().unwrap_or_default(), base, nightly, &profile) {
+            Ok(version) => {
+                println!("cargo:rustc-cfg=pdfcraft_ai_release");
+                version.to_owned()
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+        }
+    } else if nightly {
         match std::env::var("PDFCRAFT_VERSION") {
             Ok(version) if build_channel::is_nightly_version(&version) => version,
             _ => {
@@ -55,7 +70,7 @@ fn main() {
             }
         }
     } else {
-        std::env::var("CARGO_PKG_VERSION").unwrap_or_default()
+        base.to_owned()
     };
     println!("cargo:rustc-env=PDFCRAFT_BUILT_VERSION={built_version}");
 

@@ -44,7 +44,13 @@ fn help_prints_usage_and_exits() {
 fn version_prints_the_version_and_exits() {
     let out = run(&["--version"], Stdio::piped());
     assert!(out.status.success(), "{:?} {}", out.status, String::from_utf8_lossy(&out.stderr));
-    assert!(String::from_utf8_lossy(&out.stdout).starts_with("pdfcraft "), "{}", String::from_utf8_lossy(&out.stdout));
+    let built = env!("PDFCRAFT_BUILT_VERSION");
+    let expected = if cfg!(pdfcraft_nightly_v1) {
+        format!("PdfCraft {built} (nightly-v1)")
+    } else {
+        format!("pdfcraft {}", pdfcraft_engine::build_info::version_reported(Some(built)))
+    };
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim_end(), expected);
 }
 
 /// An `OPENSSL_ia32cap` that asks for a CPU feature the processor lacks (CPUID leaf 1, EDX bit
