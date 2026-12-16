@@ -540,8 +540,25 @@ fn limited(text: &str, max_chars: usize) -> String {
     }
 }
 
+// The dock uses the same body/region ID for measuring at proposed sizes and for drawing.
+// Keep native egui widgets in each measurement out of the visible controls' input and focus state.
+fn dock_content(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
+    if ui.is_sizing_pass() || craft::ui::runtime::measure::active(ui.ctx()) {
+        let rect = ui.available_rect_before_wrap();
+        let proposal = [rect.left(), rect.top(), rect.right(), rect.bottom()].map(f32::to_bits);
+        let scope = egui::UiBuilder::new().id_salt(("reading-chat-measure", proposal)).sizing_pass().invisible();
+        ui.scope_builder(scope, content);
+    } else {
+        content(ui);
+    }
+}
+
 /// The dock reserves its footer before laying out the scrollable body.
 pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+    dock_content(ui, |ui| show_body(app, ui));
+}
+
+fn show_body(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let Some((index, id)) = app.active_ids() else { return };
     let Some(doc) = app.session.get(id) else { return };
     if !doc.allows_copying() {
@@ -612,6 +629,10 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
 
 /// Input and Send live in the dock footer, independent of setting, reply and validation text heights.
 pub(crate) fn composer(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+    dock_content(ui, |ui| show_composer(app, ui));
+}
+
+fn show_composer(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let Some((index, id)) = app.active_ids() else { return };
     let Some(doc) = app.session.get(id) else { return };
     if !doc.allows_copying() {

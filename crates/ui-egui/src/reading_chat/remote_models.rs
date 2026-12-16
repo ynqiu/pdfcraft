@@ -183,8 +183,7 @@ fn picker_controls(ui: &mut egui::Ui, filter: &mut String, refresh: &str, enable
 }
 
 fn picker_choices(ui: &mut egui::Ui, models: &[&str], selected: Option<&str>) -> Option<String> {
-    let height = picker_rows::single_line_height(ui);
-    let scroll = egui::ScrollArea::vertical().id_salt("picker-remote-models").max_height(height * 6.5);
+    let scroll = picker_rows::catalog_scroll(ui, "picker-remote-models");
     let mut picked = None;
     if models.len() <= 32 {
         scroll.show(ui, |ui| {
@@ -197,6 +196,7 @@ fn picker_choices(ui: &mut egui::Ui, models: &[&str], selected: Option<&str>) ->
     } else {
         // Large provider catalogs stay virtualized. Filtering down to a few models also
         // restores wrapping for long, similar names even in a narrow popover.
+        let height = picker_rows::single_line_height(ui);
         scroll.show_rows(ui, height, models.len(), |ui, range| {
             for &id in &models[range] {
                 if picker_rows::model_single_line(ui, id, selected == Some(id)).clicked() {
@@ -242,7 +242,7 @@ mod tests {
     use super::*;
     use crate::reading_chat::connection::Connection;
     use craft::ui::testing::Fixture;
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
     use std::sync::mpsc;
 
@@ -274,14 +274,20 @@ mod tests {
     fn picker_search_includes_the_manual_model_and_keeps_refresh_beside_the_field() {
         let chosen = Rc::new(RefCell::new(None));
         let answer = Rc::clone(&chosen);
+        let bounds = Rc::new(Cell::new(egui::Rect::NOTHING));
+        let frame_bounds = Rc::clone(&bounds);
         let mut listing = RemoteModels {
             state: State::Ready { ids: (0..150).map(|i| format!("provider/model-{i:03}")).collect(), expanded: false },
             ..Default::default()
         };
         let mut ui = Fixture::new(move |ui| {
-            if let Some(id) = listing.picker(ui, "https://example.invalid/v1", "", false, "manual-model", false) {
-                *answer.borrow_mut() = Some(id);
-            }
+            // Before a catalog arrives, an anchored popup may only have had room for a spinner.
+            let frame = ui.allocate_ui_with_layout(egui::vec2(300.0, 10.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                if let Some(id) = listing.picker(ui, "https://example.invalid/v1", "", false, "manual-model", false) {
+                    *answer.borrow_mut() = Some(id);
+                }
+            });
+            frame_bounds.set(frame.response.rect);
         });
         ui.settle();
         let manual = ui.by_label("manual-model").unwrap();
@@ -290,9 +296,12 @@ mod tests {
         assert!(search.rect.right() <= refresh.rect.left() && refresh.rect.y_range().contains(search.rect.center().y));
         assert!(manual.rect.top() >= search.rect.bottom());
         assert!(ui.by_label("provider/model-142").is_none());
+        let list_bounds = bounds.get();
+        assert!(ui.by_label("provider/model-004").is_some_and(|row| list_bounds.contains_rect(row.rect)));
         ui.click(&search);
         ui.frame_through(vec![egui::Event::Paste("MODEL-142".into())]);
         assert!(ui.by_label("manual-model").is_none());
+        assert!(bounds.get().height() < list_bounds.height(), "a single matching row shrinks the popup");
         ui.click(&ui.by_label("provider/model-142").unwrap());
         assert_eq!(chosen.borrow().as_deref(), Some("provider/model-142"));
     }

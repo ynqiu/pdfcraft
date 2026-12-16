@@ -15,6 +15,14 @@ pub(super) fn single_line_height(ui: &Ui) -> f32 {
     (ui.text_style_height(&TextStyle::Body) + 2.0 * env.tokens.space.pad.control).max(env.tokens.size.control.md)
 }
 
+pub(super) fn catalog_scroll(ui: &Ui, salt: &'static str) -> egui::ScrollArea {
+    let row_height = single_line_height(ui) + ui.spacing().item_spacing.y;
+    let height = (row_height * 6.5).min(ui.ctx().content_rect().height() * 0.5);
+    // An anchored popup sized while loading can offer almost no height when the catalog arrives.
+    // Give the scroll view its own viewport. Auto-shrink still fits a short or filtered list.
+    egui::ScrollArea::vertical().id_salt(salt).min_scrolled_height(height).max_height(height)
+}
+
 pub(super) fn action(ui: &mut Ui, label: &str) -> Response {
     row(ui, label, None, TextWrapMode::Wrap)
 }

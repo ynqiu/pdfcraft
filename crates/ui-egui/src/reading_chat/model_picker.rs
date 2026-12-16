@@ -163,7 +163,7 @@ impl ReadingChat {
                     Group::Ollama => {
                         self.models.update(ui.ctx());
                         let mut selected = None;
-                        egui::ScrollArea::vertical().id_salt("picker-ollama").max_height(160.0).show(ui, |ui| {
+                        picker_rows::catalog_scroll(ui, "picker-ollama").show(ui, |ui| {
                             for name in &self.models.names {
                                 if picker_rows::model(ui, name, self.service == Service::Local && name == &self.models.selected).clicked() {
                                     selected = Some(name.clone());
