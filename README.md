@@ -1,78 +1,89 @@
-<p align="center">
-  <a href="https://getartcraft.com/">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/brand/artcraft-logo-white.svg">
-      <img alt="ArtCraft" src="docs/brand/artcraft-logo.svg" width="200">
-    </picture>
-  </a>
-</p>
+# PdfCraft AI Reader
 
+A native PDF reader for macOS that lets you discuss a paper while you read it. Ask about the whole document, a selected passage, or a figure. The app builds on the reading, editing, and saving features of [PdfCraft](https://github.com/storytold/pdfcraft).
 
-<p align="center">
-  <img src="assets/app-icon/hicolor/256x256/apps/ai.storyteller.pdfcraft.png" width="128" height="128" alt="PdfCraft icon: an engraved lion on a red tile">
-</p>
+**[Download PdfCraft AI for Apple silicon Macs](https://github.com/ynqiu/pdfcraft-ai-reader/releases/latest/download/PdfCraft-AI-macOS-arm64.dmg)**. Open the disk image and drag **PdfCraft AI** into **Applications**. The release page includes the notes and SHA-256 checksum. [Latest release](https://github.com/ynqiu/pdfcraft-ai-reader/releases/latest)
 
-<h1 align="center">PdfCraft</h1>
+## Chat with a PDF
 
-## Mac 阅读与 AI 对话
+1. Open a PDF and press **⌥⌘I** to open the reading assistant on the right.
+2. Choose what to share. **Full document** is checked by default and sends the text the app can extract, labeled by page number. Clear it to ask about the current page, or select a passage on that page to ask about just that text. For a scanned page, run OCR first or clear **Full document** and attach the page image.
+3. Type your question and press **Return** to send. **Shift+Return** starts a new line. After a single-page answer, click its page reference to jump back to the passage.
 
-Apple 芯片（M 系列）的 Mac 可以直接[下载最新版 PdfCraft AI 安装包](https://github.com/ynqiu/pdfcraft/releases/latest/download/PdfCraft-AI-macOS-arm64.dmg)。打开 DMG，将 **PdfCraft AI** 拖入「应用程序」即可安装。[版本说明与 SHA-256 校验文件](https://github.com/ynqiu/pdfcraft/releases/latest)
+To ask about a screenshot, copy it and press **⌘V** in the question box. Attach up to four screenshots per message and click **×** on a preview to remove it. You can send images on their own for an explanation or add a question alongside them. Choose a model that supports images.
 
-这个分支基于 [storytold/pdfcraft](https://github.com/storytold/pdfcraft)，沿用它的 PDF 阅读、编辑和保存功能。打开 PDF 后，按 **⌥⌘I** 打开右侧阅读助手。输入框左下角默认勾选「全文」，会按页码把整份 PDF 的可提取文字发给所选模型。取消勾选即可询问当前页，也可以先选中文字，只讨论选区。扫描页可先做 OCR，或取消「全文」后附上当前页图像。按 **Return** 发送，**Shift+Return** 换行。单页回答下方的页码可以带你回到提问的位置。
+Type `/` in the question box to see the reading commands.
 
-点提问框右下角、发送按钮旁的模型名，可以在「Ollama」「API 服务」和「本机助手」三组之间切换。草稿和已粘贴的截图随选择带到新模型。当前模型右侧有勾号。「API 服务」支持按名称搜索模型。更改地址、密钥或手填模型 ID，可点菜单右上角的设置图标。
-
-输入 `/` 可以选择阅读命令。`/summarize` 按所选范围概括全文、当前页或选区，`/explain` 解释术语，`/review` 给出英文投稿前预审意见。`/search quantum circuit synthesis` 会把命令后的关键词提交给 Crossref，返回最多五篇论文的题名、作者、年份和 DOI 链接。可在同一对话中继续讨论结果。
-
-把截图复制到剪贴板后，在提问框按 **⌘V**。预览旁的 **×** 可以移除截图。一次提问最多附上四张截图，可配上问题一起发送，也可直接请模型解释截图。接收图片需要支持视觉输入的模型。
-
-Mac 版使用系统自带的苹方（PingFang SC）显示界面和 AI 对话，支持常规、中等和半粗三种字重。PDF 页面按文档自身的字体和排版显示。在批注工具中按 **⌃⌘T** 可以创建中文文本框。“添加文字”也支持中英文混排。保存时会把用到的汉字字形写入 PDF，其他阅读器也能显示。
-
-| 常用操作 | Mac 快捷键 |
+| Command | What it does |
 | --- | --- |
-| 打开、查找、保存、另存 | ⌘O、⌘F、⌘S、⇧⌘S |
-| 新建空白 PDF、选取 PDF 在新标签页打开 | ⌘N、⌘T |
-| 关闭标签页、关闭窗口 | ⌘W、⇧⌘W |
-| 原始大小、单页、双页、封面单独显示 | ⌘0、⌘1、⌘2、⌘3 |
-| 跳到指定页、缩略图总览 | ⌥⌘G、⌘4 |
-| 当前页添加阅读书签、添加文档大纲条目 | ⌘D、⇧⌘D |
-| 左侧显示书签、大纲、批注、缩略图或收起 | ⌥⌘1 至 ⌥⌘5 |
-| 高亮、下划线、删除线 | ⌃⌘H、⌃⌘U、⌃⌘S |
-| 文本框、画笔、橡皮、便签 | ⌃⌘T、⌃⌘P、⌃⌘E、⌃⌘N |
-| 矩形、椭圆、线段、箭头 | ⌃⌘R、⌃⌘O、⌃⌘L、⌃⌘A |
-| 逆时针、顺时针旋转页面 | ⌘L、⌘R |
+| `/summarize` | Summarizes the full document, current page, or selected text, according to the scope you chose. |
+| `/explain` | Explains a term or passage in context. |
+| `/review` | Gives you and your coauthors an English pre-submission review covering strengths, weaknesses, and priority revisions. |
+| `/search quantum circuit synthesis` | Searches Crossref for the words after the command and returns up to five papers with titles, authors, years, and DOI links. You can discuss the results in the same chat. |
 
-阅读书签保存在本机设置中。大纲、批注和页面旋转可随 PDF 保存。键位参照 [PDF Expert 的 Mac 快捷键表](https://support.readdle.com/pdfexpert/en_US/tips-and-tricks/keyboard-shortcuts)。
+### Choose a model
 
-**本地 Ollama** 使用本机端口 11434 上已安装的模型。要讨论图表，请选支持图像的模型并勾选“附上页面图像”。仅有扫描图像的页会自动使用图像。
+Click the model name beside the send button in the lower-right corner of the question box. A checkmark identifies the active model. Switching models carries your draft and pasted screenshots with you.
 
-**OpenAI 兼容服务**使用 Chat Completions 接口。在右栏点击 Base URL 输入框，按 **⌘A、⌘V** 替换默认地址，再将服务商提供的 API Key 粘贴进密钥框。点击**获取可用模型**，输入名称的一部分即可缩小列表，然后点选要用的模型。如果服务商没有开放模型列表，也可以直接填写 Model ID。
+- **Ollama** lists chat models installed on your computer and connects on port 11434. To discuss a figure on the current page, choose a model that accepts images and turn on **Attach image**. In current-page mode, a scan with no text layer is attached automatically.
+- **API service** connects to an OpenAI-compatible Chat Completions endpoint. Open the settings gear in the upper-right corner of the menu, select **Base URL**, and use **⌘A** and **⌘V** to replace the default address. Paste your provider’s key into **API key (optional)**. Click **Fetch available models**, search for part of a model name, and select it. You can also enter the **Model ID** directly if the provider does not publish a list. Click **Done** to save the connection and, on macOS, store the key in Keychain. Fetching the list queries the configured service for model names. Sending a question shares the chosen document content and relevant chat history with that service.
+- **Local assistants** lists Codex CLI, Claude Code, and OpenCode when detected. Each uses its own login or service configuration. Codex and Claude Code can use their default models. OpenCode offers models configured locally or recently used with its built-in providers. To enter a model yourself, open **Model settings** and use the form `provider/model`. The assistant receives the question, the selected document context, and the relevant conversation.
 
-获取列表只向所填服务查询模型。发送问题时，应用会把本次选定的页面内容和相应对话上下文发给该服务。Mac 版将保存的 API 密钥存入系统钥匙串。
+### Save and restore conversations
 
-**本机助手**列出已检测到的 Codex CLI、Claude Code 和 OpenCode。它们沿用各自的登录或服务配置。Codex 和 Claude Code 可直接使用默认模型。OpenCode 会显示本机配置或最近用过的内置服务模型，也可在「模型设置」填写 `provider/model`。发送时会附上本次问题、选区或页面及相关对话。
+For a regular PDF, the app saves each completed exchange in a local JSON file with the question, answer, and source page. On macOS, the default location is `~/Library/Application Support/PdfCraft AI/Conversations/`. Open **Model settings → Local conversation folder** in the sidebar to see the records for the current PDF. Reopening a PDF at the same path restores its history. Moving or renaming it starts a separate history. Drafts, screenshots, and API keys stay out of conversation files.
 
-从源码启动桌面版可运行 `cargo run --locked -p pdfcraft`。完整构建依赖和本地化资源见[开发说明](docs/development.md)。
+To carry conversations between computers using a PDF stored in your personal Zotero library:
 
-### 对话记录与恢复
+1. On both computers, use Zotero 10 or later, sign in to the same account, and enable data sync. Under **Settings → Advanced**, allow other applications on this computer to communicate with Zotero.
+2. Open the stored PDF attachment in PdfCraft AI, click **Sync this PDF’s chats to Zotero** in the assistant, and approve the request in Zotero. Each question and answer becomes a readable note. On macOS, choosing **Always Allow** saves this local write authorization in Keychain.
+3. Once Zotero has synced on the second computer, open the same attachment in PdfCraft AI. Its history appears in the sidebar. You can choose a different model there. Select **Continue the saved conversation with this service** to give that service the earlier exchanges.
 
-普通 PDF 的每条已完成问答会存为本机的 JSON 文件。Mac 的默认目录是 `~/Library/Application Support/PdfCraft AI/Conversations/`。右栏打开「模型设置 → 本机对话记录文件夹」可以查看当前文档的记录。应用按文件路径区分文档，重新打开原路径即可恢复，移走或改名后会使用新的记录目录。记录包含问题、回答和来源页。草稿、页面截图和服务密钥均不写入对话文件。
+Group library attachments and externally linked PDFs use local history. [Zotero sync documentation](https://www.zotero.org/support/sync)
 
-个人 Zotero 文库中存储的 PDF 还可以跨机器恢复。两台机器使用 Zotero 10 或更高版本，登录同一账号并开启数据同步，在「设置 → 高级」中允许其他本机应用与 Zotero 通信。打开附件，在阅读助手点击「将此 PDF 的对话同步到 Zotero」，然后在 Zotero 中授权。每条问答会成为一条可直接阅读的笔记。另一台机器的 Zotero 完成数据同步后，用 PdfCraft AI 打开同一附件，历史会自动出现在右栏。该集成支持个人文库中的托管附件，群组附件和外部链接文件使用本机记录。[Zotero 同步说明](https://www.zotero.org/support/sync)
+### Reading and annotation on Mac
 
-另一台机器可以选择自己的模型。需要让新服务参考以前的对话时，勾选「在此服务中继续已存对话」。Mac 上选择 Zotero 的「始终允许」会将该本地写入授权保存到系统钥匙串。
+The interface and chat use the system’s PingFang SC typeface in regular, medium, and semibold. PDF pages use the document’s own fonts and layout. Press **⌃⌘T** in the annotation tools to create a Chinese text box. **Add text** also supports mixed Chinese and English. Saving embeds the Chinese glyphs used in the text so other PDF readers can display them.
 
-### 同步上游更新
+| Action | Mac shortcut, in order |
+| --- | --- |
+| Open, find, save, save as | ⌘O, ⌘F, ⌘S, ⇧⌘S |
+| Create a blank PDF, choose a PDF to open in a new tab | ⌘N, ⌘T |
+| Close the tab, close the window | ⌘W, ⇧⌘W |
+| Actual size, single page, two pages, show cover separately | ⌘0, ⌘1, ⌘2, ⌘3 |
+| Go to a page, show thumbnail overview | ⌥⌘G, ⌘4 |
+| Bookmark the current page, add a document outline entry | ⌘D, ⇧⌘D |
+| Show bookmarks, outline, annotations, or thumbnails in the sidebar, or hide it | ⌥⌘1 through ⌥⌘5 |
+| Highlight, underline, strikethrough | ⌃⌘H, ⌃⌘U, ⌃⌘S |
+| Text box, pen, eraser, sticky note | ⌃⌘T, ⌃⌘P, ⌃⌘E, ⌃⌘N |
+| Rectangle, ellipse, line, arrow | ⌃⌘R, ⌃⌘O, ⌃⌘L, ⌃⌘A |
+| Rotate the page counterclockwise, clockwise | ⌘L, ⌘R |
 
-定制代码在 `codex/pdfcraft-ai` 分支，`origin` 指向个人 fork，`upstream` 指向 `storytold/pdfcraft`。在工作区干净时运行以下命令，将上游的改动合入定制分支。合并完成后可运行测试并推送。
+Reading bookmarks are saved in local settings. Document outline entries, annotations, and page rotations can be saved in the PDF. These bindings follow the [PDF Expert Mac keyboard shortcuts](https://support.readdle.com/pdfexpert/en_US/tips-and-tricks/keyboard-shortcuts).
+
+### Build the reader and follow upstream
+
+The AI reader lives on the `main` branch of this repository. To run it locally:
 
 ```sh
+git clone https://github.com/ynqiu/pdfcraft-ai-reader.git
+cd pdfcraft-ai-reader
+cargo run --locked -p pdfcraft
+```
+
+Build prerequisites and localization resources are listed in the [development guide](docs/development.md). To bring upstream PdfCraft changes into a clean checkout, add the upstream remote once with `git remote add upstream https://github.com/storytold/pdfcraft.git`. Then run:
+
+```sh
+git switch main
 git fetch upstream
-git switch codex/pdfcraft-ai
 git merge upstream/main
 cargo test --locked -p pdfcraft-ui-egui --test it mac_reader_
-git push
+git push origin main
 ```
+
+## Upstream PdfCraft
+
+The following guide describes the original PdfCraft workbench, its project community, and the packages published by its maintainers. For the Mac build with the reading assistant, use the [PdfCraft AI Reader releases](https://github.com/ynqiu/pdfcraft-ai-reader/releases).
 
 <p align="center">
   <b>The PDF workbench; an open-source, modern PDF reader and editor, built in pure Rust.</b><br>
@@ -462,10 +473,10 @@ PdfCraft is a clean-room implementation. Its behaviour comes from the ISO 32000 
 Building needs Rust 1.95 or later.
 
 ```sh
-git clone https://github.com/storytold/pdfcraft
-cd pdfcraft
+git clone https://github.com/ynqiu/pdfcraft-ai-reader.git
+cd pdfcraft-ai-reader
 cargo xtask models                                # fetch the OCR models Scan & OCR needs (release builds include them)
-cargo run --release -p pdfcraft -- some.pdf     # desktop app
+cargo run --locked --release -p pdfcraft -- some.pdf     # desktop app
 cargo xtask demo-pdf                              # build the showcase PDF used in these screenshots
 cargo xtask screenshots                           # regenerate every screenshot in this README
 ```
@@ -483,10 +494,10 @@ edited PDFs):
 
 ```sh
 git clone https://github.com/storytold/craft-fonts ../craft-fonts
-CRAFT_FONTS_DIR=../craft-fonts cargo run --release -p pdfcraft -- some.pdf
+CRAFT_FONTS_DIR=../craft-fonts cargo run --locked --release -p pdfcraft -- some.pdf
 ```
 
-Each [GitHub release](https://github.com/storytold/pdfcraft/releases) has ready-made builds for macOS,
+The [upstream PdfCraft releases](https://github.com/storytold/pdfcraft/releases) provide builds for macOS,
 Windows, Linux (AppImage, Flatpak, `.deb`, `.rpm` and a tarball), FreeBSD and the web; see
 [Downloads](#downloads). On Gentoo, the community [::snakebyte
 overlay](https://github.com/switch87/snakebyte-overlay) packages the Linux release as
@@ -520,9 +531,9 @@ The summary is in **[ROADMAP.md](ROADMAP.md)**; the full assessment by dimension
 
 ## Downloads
 
-**New to PdfCraft?** Download it from the [PdfCraft page on getartcraft.com](https://getartcraft.com/apps/pdfcraft). That's the easiest way to install it.
+**PdfCraft AI Reader for Apple silicon Macs** is available as a [downloadable DMG](https://github.com/ynqiu/pdfcraft-ai-reader/releases/latest/download/PdfCraft-AI-macOS-arm64.dmg). Open it and drag **PdfCraft AI** into **Applications**. [Release notes and SHA-256 checksum](https://github.com/ynqiu/pdfcraft-ai-reader/releases/latest)
 
-**Want a specific build or format?** On GitHub, the [latest release](https://github.com/storytold/pdfcraft/releases/latest) has every build listed below, and [all releases](https://github.com/storytold/pdfcraft/releases) has earlier versions and their notes. `<ver>` in the file names is the version number, and `SHA256SUMS.txt` lists a checksum for every file.
+**Upstream PdfCraft packages.** The builds and signing details below are for the original PdfCraft workbench. Visit the [upstream project page](https://getartcraft.com/apps/pdfcraft) or browse its [latest release](https://github.com/storytold/pdfcraft/releases/latest) and [release archive](https://github.com/storytold/pdfcraft/releases). `<ver>` in the file names is the version number, and `SHA256SUMS.txt` lists a checksum for every file.
 
 ### Windows
 
@@ -697,8 +708,7 @@ part of this repository and PdfCraft, under [`docs/brand/LICENSE-brand.txt`](doc
 Forks and modified versions must remove them.
 
 <p align="center">
-  <a href="https://getartcraft.com/"><img alt="ArtCraft" src="docs/brand/artcraft-mark.svg" width="28"></a><br>
-  <sub>Made by the <a href="https://getartcraft.com/">ArtCraft</a> team and community.</sub>
+  <sub>Upstream PdfCraft is made by the <a href="https://getartcraft.com/">ArtCraft</a> team and community.</sub>
 </p>
 
 The Tools panel sits on the left, or on the right with Preferences ▸ Tools panel side. The rail stays at the right edge and opens one side panel beside it. Drag a panel's inner edge to resize it; widths are remembered. F4 shows or hides the side panel and Shift+F4 the Tools panel (also in the View menu); View ▸ Reset side panels restores the default arrangement.
