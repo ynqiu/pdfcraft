@@ -519,7 +519,8 @@ mod tests {
               esac
               shift
             done
-            test "$model" = fixture-vision && test "$json" = yes
+            test "$model" = fixture-vision
+            test "$json" = yes
             test "$images" = ":page-fixture:screenshot-fixture"
             test -z "${CODEX_THREAD_ID:-}" && test -z "${OPENAI_API_KEY:-}"
             echo 'Internal diagnostic' >&2
