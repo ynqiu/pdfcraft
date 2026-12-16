@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
 
-use super::{ANSWER_LIMIT, Reply, Request, request_images};
+use super::{ANSWER_LIMIT, EVENT_LIMIT, Reply, Request, request_images};
 
 const INSTRUCTIONS: &str = concat!(
     "Answer the last user message in the supplied JSON reading conversation. ",
@@ -58,7 +58,7 @@ impl Kind {
     }
 
     pub(super) fn output_limit(self) -> u64 {
-        if self == Self::Codex { ANSWER_LIMIT } else { 4 * ANSWER_LIMIT }
+        if self == Self::Codex { ANSWER_LIMIT } else { EVENT_LIMIT }
     }
 
     pub(super) fn answer(self, raw: String) -> Reply<String> {
@@ -125,7 +125,7 @@ fn set_effort(cmd: &mut Command, kind: Kind, effort: &str) -> Reply<()> {
 }
 
 impl Request {
-    pub(super) fn prepare(&self, cmd: &mut Command, prompt: &[u8], images: &[&[u8]], stdin: &mut File, output: &Path) -> Reply<()> {
+    pub(super) fn prepare(&self, cmd: &mut Command, prompt: &[u8], images: &[&[u8]], stdin: &mut File, output: &Path) -> Reply<File> {
         let temporary = |_| tl!("Could not prepare the temporary CLI request.").to_string();
         let cwd = output.parent().ok_or_else(|| self.kind.failed())?;
         let model = self.model.as_str();
@@ -135,7 +135,7 @@ impl Request {
         match self.kind {
             Kind::Codex => {
                 codex(cmd);
-                cmd.arg("--output-last-message").arg(output).stdout(Stdio::null());
+                cmd.args(["--json", "--output-last-message"]).arg(output);
             }
             Kind::Claude => {
                 // --bare disables the CLI's saved OAuth/keychain login. Instead disable automatic
@@ -193,9 +193,6 @@ impl Request {
                 }
             }
         }
-        if self.kind != Kind::Codex {
-            cmd.stdout(Stdio::from(File::create(output).map_err(temporary)?));
-        }
         if let Some(effort) = self.effort.as_deref() {
             set_effort(cmd, self.kind, effort)?;
         }
@@ -223,7 +220,12 @@ impl Request {
                 cmd.args(["--", "-"]);
             }
         }
-        Ok(())
+        // Codex writes the final answer separately. Its event stream is only used to detect
+        // activity and is discarded with the request. Claude and OpenCode encode the final
+        // answer in their event stream.
+        let events = if self.kind == Kind::Codex { tempfile::tempfile_in(cwd) } else { File::create(output) }.map_err(temporary)?;
+        cmd.stdout(Stdio::from(events.try_clone().map_err(temporary)?));
+        Ok(events)
     }
 }
 

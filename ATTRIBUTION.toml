@@ -2114,7 +2114,7 @@ licence = "MIT OR Apache-2.0"
 licence_file = "LICENSE-MIT"
 kind = "translation"
 usage = "Simplified Chinese labels and status messages in the PDF reader and AI reading assistant"
-sha256 = "f1418f7decc49e8977b1099b606742a0a4d5450853dd558e5fc9d0fa76fec001"
+sha256 = "340678580d7781e7b22da1ca10796886f42c12bb576dc5d0b75fe92fdf4775f4"
 
 [[build_input]]
 name = "craft-i18n"

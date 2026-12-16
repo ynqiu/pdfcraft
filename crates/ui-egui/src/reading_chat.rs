@@ -29,6 +29,7 @@ mod zotero_sync;
 mod zotero_ui;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 
@@ -387,6 +388,7 @@ struct Conversation {
     continue_restored: bool,
     last_cli_provider: Option<String>,
     pending: Option<Receiver<Reply<String>>>,
+    waiting_for_model: Arc<AtomicBool>,
     error: Option<String>,
 }
 
@@ -884,6 +886,9 @@ fn submit(app: &mut PdfCraftApp, ctx: &egui::Context, id: DocId, source: Source,
         app.reading_chat.archives.get(&id).map(|archive| archive.record(&question, &source, app.reading_chat.service, created_ms)).transpose();
     let record_id = record.as_ref().ok().and_then(|record| record.as_ref().map(|r| r.id().to_owned()));
     let archive_events = app.reading_chat.archive_events.clone();
+    let waiting_for_model = chat.waiting_for_model.clone();
+    waiting_for_model.store(false, Ordering::Relaxed);
+    let worker_ctx = ctx.clone();
     let result = snapshot.and_then(|job| {
         background(ctx, move || {
             let answer = if let Some(query) = search {
@@ -904,6 +909,8 @@ fn submit(app: &mut PdfCraftApp, ctx: &egui::Context, id: DocId, source: Source,
                 messages.push(Message::user(question));
                 let png = job.map(|render| render()).transpose()?;
                 let images: Vec<&[u8]> = png.as_deref().into_iter().chain(screenshots.iter().map(AsRef::as_ref)).collect();
+                waiting_for_model.store(true, Ordering::Relaxed);
+                worker_ctx.request_repaint();
                 let answer = match (harness, remote) {
                     (Some(request), _) => request?.chat(&messages, &images),
                     (_, Some(connection)) => connection.chat(&messages, &images, effort.as_deref()),

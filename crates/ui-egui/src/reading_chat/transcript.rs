@@ -181,6 +181,7 @@ impl Conversation {
             return None;
         }
         let mut jump = None;
+        let waiting_for_model = self.waiting_for_model.load(std::sync::atomic::Ordering::Relaxed);
         egui::ScrollArea::vertical()
             .id_salt("reading-chat-history")
             .max_height(height)
@@ -225,7 +226,7 @@ impl Conversation {
                             }
                         }
                         let cache = measured.get_or_insert_with(MeasuredRow::default);
-                        let row = ui.push_id(i, |ui| exchange(ui, turn, generation, &mut cache.blocks, clipped));
+                        let row = ui.push_id(i, |ui| exchange(ui, turn, generation, &mut cache.blocks, clipped, waiting_for_model));
                         if let Some(source) = row.inner {
                             jump = Some(source);
                         }
@@ -254,6 +255,7 @@ fn exchange(
     generation: u64,
     blocks: &mut super::markdown::Measurements,
     visible: Option<HistoryViewport<'_>>,
+    waiting_for_model: bool,
 ) -> Option<Source> {
     // The question is shorter and set in from the reply column. The answer uses the full measure.
     let max_width = ui.available_width() * 0.89;
@@ -287,6 +289,8 @@ fn exchange(
         None => {
             let status = if search {
                 tl!("Searching Crossref…")
+            } else if waiting_for_model {
+                tl!("Waiting for the model…")
             } else if turn.source.document {
                 tl!("Reading the document…")
             } else {

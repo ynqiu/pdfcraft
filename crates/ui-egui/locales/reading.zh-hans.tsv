@@ -21,6 +21,7 @@
 	Earlier document revision	修改前的版本
 	Reading the page…	正在阅读页面…
 	Reading the document…	正在阅读全文…
+	Waiting for the model…	正在等待模型回答…
 	Loading page text…	正在读取文字…
 	No readable text. Include the page image or run OCR.	没有可读取的文字。请附上页面图像或运行 OCR。
 	The model worker stopped. Try again.	模型已停止响应，请重试。
@@ -220,7 +221,8 @@
 	Could not prepare the temporary CLI request.	无法准备本机命令行请求的临时文件。
 	The question is too large for the local CLI.	问题过长，无法发送至本机命令行服务。
 	The CLI answer exceeded the size limit.	命令行服务返回的回答超出了大小限制。
-	The CLI timed out. Try a shorter question or a smaller excerpt.	命令行服务响应超时。请缩短问题或选择较短的原文。
+	{cli} has not reported progress. Check the network connection and try sending the question again.	一直没有收到 {cli} 的进度或回复。请检查网络连接，然后重新发送问题。
+	The CLI reached the time limit for one request. You can retry with a lower reasoning effort or a page selection.	本次命令行请求已达到时限。可以降低推理强度，或选取一页内容后重试。
 	The CLI returned no complete answer.	命令行服务没有返回完整回答。
 	Could not start the selected CLI. Check its installation.	无法启动所选命令行服务，请检查安装。
 	Claude Code (default model)	Claude Code（默认模型）

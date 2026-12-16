@@ -15,7 +15,10 @@ use protocol::Kind;
 
 const ANSWER_LIMIT: u64 = 2 * 1024 * 1024;
 const PROMPT_LIMIT: usize = 256 * 1024;
-const TIMEOUT: Duration = Duration::from_secs(180);
+// The CLI may report no events while the model reasons about an entire paper.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+const MAX_TURN_TIME: Duration = Duration::from_secs(60 * 60);
+const EVENT_LIMIT: u64 = 4 * ANSWER_LIMIT;
 
 pub(super) struct Harnesses {
     pub(super) codex: Client,
@@ -305,10 +308,10 @@ pub(super) struct Request {
 
 impl Request {
     pub(super) fn chat(&self, messages: &[Message], images: &[&[u8]]) -> Reply<String> {
-        self.run(messages, images, TIMEOUT)
+        self.run(messages, images, IDLE_TIMEOUT, MAX_TURN_TIME)
     }
 
-    fn run(&self, messages: &[Message], images: &[&[u8]], timeout: Duration) -> Reply<String> {
+    fn run(&self, messages: &[Message], images: &[&[u8]], idle_timeout: Duration, max_time: Duration) -> Reply<String> {
         let temporary = |_| tl!("Could not prepare the temporary CLI request.").to_string();
         let large = || tl!("The question is too large for the local CLI.").to_string();
         request_images::validate(images)?;
@@ -331,14 +334,18 @@ impl Request {
         // An unnamed stdin file avoids a blocked writer if an executable exits early.
         let mut stdin = tempfile::tempfile_in(dir.path()).map_err(temporary)?;
         let mut cmd = self.command(dir.path());
-        self.prepare(&mut cmd, &prompt, images, &mut stdin, &answer)?;
+        let events = self.prepare(&mut cmd, &prompt, images, &mut stdin, &answer)?;
         stdin.rewind().map_err(temporary)?;
         cmd.stdin(Stdio::from(stdin)).stderr(Stdio::null());
         let output_limit = self.kind.output_limit();
         let child = self.spawn(&mut cmd, dir.path())?;
         let start = Instant::now();
+        let mut last_progress = start;
+        let mut previous_sizes = (0, 0);
         loop {
-            if fs::metadata(&answer).is_ok_and(|info| info.len() > output_limit) {
+            let event_bytes = events.metadata().map_err(temporary)?.len();
+            let answer_bytes = if self.kind == Kind::Codex { fs::metadata(&answer).map_or(0, |info| info.len()) } else { event_bytes };
+            if event_bytes > EVENT_LIMIT || answer_bytes > output_limit {
                 return Err(tl!("The CLI answer exceeded the size limit.").into());
             }
             if let Some(status) = child.child.lock().unwrap_or_else(|p| p.into_inner()).try_wait().map_err(|_| self.kind.failed())? {
@@ -347,8 +354,20 @@ impl Request {
                 }
                 break;
             }
-            if start.elapsed() >= timeout {
-                return Err(tl!("The CLI timed out. Try a shorter question or a smaller excerpt.").into());
+            if (event_bytes, answer_bytes) != previous_sizes {
+                previous_sizes = (event_bytes, answer_bytes);
+                last_progress = Instant::now();
+            }
+            if last_progress.elapsed() >= idle_timeout {
+                return Err(crate::i18n::fmt(
+                    tl!("{cli} has not reported progress. Check the network connection and try sending the question again."),
+                    &[("cli", self.kind.name())],
+                ));
+            }
+            if start.elapsed() >= max_time {
+                return Err(
+                    tl!("The CLI reached the time limit for one request. You can retry with a lower reasoning effort or a page selection.").into()
+                );
             }
             std::thread::sleep(Duration::from_millis(40));
         }
@@ -577,11 +596,46 @@ mod tests {
     }
 
     #[test]
+    fn continued_codex_events_keep_a_slow_turn_alive_until_the_final_answer() {
+        let program = r#"
+            json='' answer=''
+            while [ "$#" -gt 0 ]; do
+              case "$1" in
+                --json) json=yes;;
+                --output-last-message) answer="$2"; shift;;
+              esac
+              shift
+            done
+            for step in 1 2 3 4 5 6 7 8 9 10; do
+              if [ "$json" = yes ]; then printf '%s\n' '{"type":"item.completed"}'; fi
+              sleep 0.4
+            done
+            printf 'Finished reading' > "$answer"
+        "#;
+        let (_dir, client) = fixture(program);
+        let request = client.request().unwrap();
+        let result = request.run(&[Message::user("Explain the report")], &[], Duration::from_secs(3), Duration::from_secs(30));
+        assert_eq!(result.unwrap(), "Finished reading");
+    }
+
+    #[test]
     fn a_timed_out_or_closed_client_stops_its_process_and_rejects_queued_requests() {
-        let (_dir, client) = fixture("exec sleep 60");
+        let (_dir, client) = fixture(
+            r#"printf '%s\n' '{"type":"turn.started"}'
+               while :; do echo 'retrying' >&2; sleep 0.08; done"#,
+        );
         let request = client.request().unwrap();
         let messages = [Message::user("test")];
-        assert_eq!(request.run(&messages, &[], Duration::ZERO).unwrap_err(), tl!("The CLI timed out. Try a shorter question or a smaller excerpt."));
+        let stalled = request.run(&messages, &[], Duration::from_millis(300), Duration::from_secs(5)).unwrap_err();
+        assert_eq!(
+            stalled,
+            crate::i18n::fmt(
+                tl!("{cli} has not reported progress. Check the network connection and try sending the question again."),
+                &[("cli", Kind::Codex.name())]
+            )
+        );
+        let expired = request.run(&messages, &[], IDLE_TIMEOUT, Duration::ZERO).unwrap_err();
+        assert_eq!(expired, tl!("The CLI reached the time limit for one request. You can retry with a lower reasoning effort or a page selection."));
         assert!(client.jobs.lock().unwrap().children.iter().all(|entry| entry.upgrade().is_none()));
         let executable = request.executable.clone();
         drop(client);
