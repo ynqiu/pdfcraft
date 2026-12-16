@@ -205,7 +205,7 @@ impl ReadingChat {
                     Group::Harnesses => action = action.or_else(|| self.harness_choices(ui)),
                     Group::Codex => {
                         ui.horizontal(|ui| {
-                            let back = IconButton::new(IconId::new("arrow-left")).size(ControlSize::Sm).label(tl!("Back")).show(ui).response;
+                            let back = IconButton::new(IconId::new("chevron_left")).size(ControlSize::Sm).label(tl!("Back")).show(ui).response;
                             if std::mem::take(&mut self.picker.focus_harness_navigation) {
                                 back.request_focus();
                             }
