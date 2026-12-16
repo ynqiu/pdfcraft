@@ -160,7 +160,6 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
 /// Keep the rail on the trailing edge. When it doesn't fit, its opener reveals the same tool
 /// groups, custom commands and toolbar editor in a wrapped popover.
 fn editing_tools(app: &mut PdfCraftApp, ui: &mut egui::Ui, width: f32, folded: bool) {
-    let tokens = &Env::of(ui).tokens;
     if folded {
         let label = tl!("Toolbar");
         let id = ui.scope_id().with("header-tools-popover");
@@ -175,11 +174,14 @@ fn editing_tools(app: &mut PdfCraftApp, ui: &mut egui::Ui, width: f32, folded: b
         });
         ui.data_mut(|d| d.insert_temp(id, open));
     } else {
-        let inset = tokens.space.gap.tight;
-        let trim = (tokens.space.pad.control - inset).max(0.0);
-        let height = tokens.size.rail.button + 2.0 * inset;
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
-        in_room(ui, rect.expand2(egui::vec2(0.0, trim)), |ui| crate::hotbar::show_rail(app, ui));
+        let tokens = &Env::of(ui).tokens;
+        let (slot, _) = ui.allocate_exact_size(egui::vec2(width, tokens.size.control.md), egui::Sense::hover());
+        // The dock rail has its own vertical padding. Center its buttons on the mode row
+        // without letting that padding enlarge the bar and push the controls under the page.
+        let rail_size = egui::vec2(width, tokens.size.rail.button + 2.0 * tokens.space.pad.control);
+        let bounds = egui::Rect::from_center_size(slot.center(), rail_size);
+        let mut rail = ui.new_child(egui::UiBuilder::new().max_rect(bounds));
+        in_room(&mut rail, bounds, |ui| crate::hotbar::show_rail(app, ui));
     }
 }
 

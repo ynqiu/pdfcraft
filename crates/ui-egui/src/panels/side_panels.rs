@@ -1579,7 +1579,10 @@ mod tests {
             let zoom = h.get_by_role_and_label(Role::SpinButton, "Zoom").rect();
             let page = h.get_by_role_and_label(Role::TextInput, "Current page").rect();
             for control in [page, zoom, button] {
-                assert!(control.bottom() <= canvas.top() && control.left() >= 0.0 && control.right() <= width);
+                assert!(
+                    control.bottom() <= canvas.top() && control.left() >= 0.0 && control.right() <= width,
+                    "{width}: {control:?}, page {canvas:?}"
+                );
             }
             assert!(h.query_by_role_and_label(Role::Button, "Page thumbnails").is_none());
             assistant.click();
@@ -1617,6 +1620,7 @@ mod tests {
             assert!(h.ctx.content_rect().right() - edit.right() < edit.width(), "tools align to the window");
             assert!(h.query_by_role_and_label(Role::Button, "Save").is_none() && h.query_by_role_and_label(Role::Button, "Print…").is_none());
             let top = h.state().views[0].viewport_rect().top();
+            assert!(select.bottom() <= top && edit.bottom() <= top, "the page must not cover the editing tools");
             show_panel(h.state_mut(), PanelId::Toolbar, false).unwrap();
             h.run_steps(4);
             assert!(h.query_by_role_and_label(Role::Button, "Select").is_none());
@@ -1634,7 +1638,8 @@ mod tests {
         overflow.click();
         h.run_steps(4);
         let popup = h.get_by_role_and_label(Role::Dialog, "Toolbar");
-        let tool = popup.get_by_role_and_label(Role::Button, &crate::commands::control_label("comment.highlight"));
+        let label = crate::commands::control_label("comment.highlight");
+        let tool = popup.get_by_role_and_label(Role::Button, &label);
         assert!(tool.rect().right() <= width && tool.rect().left() >= 0.0);
         tool.click();
         h.run_steps(4);
