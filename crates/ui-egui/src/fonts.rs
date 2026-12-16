@@ -77,6 +77,18 @@ fn pingfang_faces() -> Option<&'static [FontData; 3]> {
     FACES.as_ref()
 }
 
+/// The macOS interface faces omit some mathematical alphabets used in reading assistant replies.
+#[cfg(target_os = "macos")]
+fn installed_math_face() -> Option<&'static FontData> {
+    static FACE: LazyLock<Option<FontData>> = LazyLock::new(|| {
+        ["/System/Library/Fonts/Supplemental/STIXTwoMath.otf", "/System/Library/Fonts/STIXTwoMath.otf"]
+            .iter()
+            .find_map(|path| std::fs::read(path).ok())
+            .map(|bytes| on_interface_baseline(FontData::from_owned(bytes)))
+    });
+    FACE.as_ref()
+}
+
 /// The interface stack uses the Mac's own PingFang SC for proportional UI and keeps the
 /// bundled Inter, code and script faces available. Reinstall it when the interface language changes.
 pub fn ui_fonts(lang: Lang) -> UiFonts<'static> {
@@ -103,7 +115,14 @@ pub fn ui_fonts(lang: Lang) -> UiFonts<'static> {
         .app_face("JetBrainsMono", own_face(platform, "JetBrainsMono", JETBRAINS_MONO), std::slice::from_ref(&monospace))
         .app_face("Inter", own_face(platform, "Inter", pdfcraft_fonts::INTER_REGULAR), &[proportional.clone(), monospace.clone()])
         .app_face("Inter-Medium", own_face(platform, "Inter-Medium", INTER_MEDIUM), std::slice::from_ref(&medium))
-        .app_face("Inter-SemiBold", own_face(platform, "Inter-SemiBold", INTER_SEMIBOLD), std::slice::from_ref(&semibold))
+        .app_face("Inter-SemiBold", own_face(platform, "Inter-SemiBold", INTER_SEMIBOLD), std::slice::from_ref(&semibold));
+    #[cfg(target_os = "macos")]
+    let fonts = if !system_fonts_off && let Some(face) = installed_math_face() {
+        fonts.app_face("System Math", face.clone(), &[proportional.clone(), medium.clone(), semibold.clone()])
+    } else {
+        fonts
+    };
+    let fonts = fonts
         .family(Family::named(MEDIUM).weight(500))
         .family(Family::named(SEMIBOLD).weight(600))
         // As production's default fonts, with no system face: Hack draws the triangles and arrows (▸, ⇧) that
