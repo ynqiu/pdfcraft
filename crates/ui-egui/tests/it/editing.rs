@@ -536,11 +536,13 @@ fn save_writes_an_incremental_update_and_clears_dirty() {
     h.run_steps(1);
     h.get_by_label("Rotate counterclockwise").click();
     h.run_steps(3);
+    let notice = support::shown_notice(&h);
     h.key_press_modifiers(Modifiers::COMMAND, Key::S);
     h.run_steps(3);
     let saved = saved_file(&out);
     assert_eq!(&saved[..original.len()], &original[..], "original bytes untouched");
     assert!(!dirty(&h));
+    assert_eq!(support::shown_notice(&h), notice, "saving clears the edited marker quietly");
     let _ = h.get_all_by_label("saved.pdf"); // the tab takes the new name, no edited marker
     // What was written is what the app now shows.
     assert_eq!(h.state().session.get(h.state().views[0].id).unwrap().bytes.as_slice(), saved.as_slice());
@@ -558,6 +560,7 @@ fn save_as_to_a_new_file_drops_earlier_revisions() {
     h.run_steps(2);
     h.get_by_label("Delete page 2").click();
     h.run_steps(3);
+    let notice = support::shown_notice(&h);
     queue_save(&out);
     let ctx_h = h.ctx.clone();
     assert!(!h.state_mut().save_active(&ctx_h, pdfcraft_ui_egui::SaveTarget::As), "Save As awaits the picker");
@@ -567,6 +570,7 @@ fn save_as_to_a_new_file_drops_earlier_revisions() {
     assert_eq!(count(b"%%EOF"), 1, "one revision only");
     assert_eq!((count(b"(Page 1)"), count(b"(Page 2)")), (1, 0), "the deleted page's content is gone");
     assert!(!dirty(&h));
+    assert_eq!(support::shown_notice(&h), notice, "Save As updates the tab without a success notice");
     assert_eq!(h.state().session.get(h.state().views[0].id).unwrap().bytes.as_slice(), saved.as_slice());
     assert_eq!(page_texts(h.state()), ["Page 1", "Page 3"]);
     let _ = std::fs::remove_file(out);
@@ -1534,7 +1538,7 @@ fn combining_files_opens_a_new_unsaved_tab() {
     assert_eq!(doc.name, "Combined.pdf");
     assert!(doc.dirty && doc.path.is_none(), "unsaved until the user saves it");
     assert_eq!(doc.info.outline.iter().map(|o| o.title.as_str()).collect::<Vec<_>>(), ["one", "two"]);
-    h.get_by_label("Combined.pdf, modified");
+    h.get_by_label("* Combined.pdf");
 }
 
 #[test]

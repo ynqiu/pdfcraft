@@ -1211,7 +1211,7 @@ fn a_middle_click_closes_the_tab() {
     let ctx_h = h.ctx.clone();
     h.state_mut().apply_edit(&ctx_h, pdfcraft_engine::Edit::RotatePages { pages: vec![0], degrees: 90 });
     h.run_steps(2);
-    h.get_by_label("second.pdf, modified").click_button(egui::PointerButton::Middle);
+    h.get_by_label("* second.pdf").click_button(egui::PointerButton::Middle);
     h.run_steps(3);
     assert_eq!(h.state().views.len(), 1, "unsaved changes ask first");
     h.get_by_label("Cancel");
@@ -1268,6 +1268,15 @@ fn tabs_shrink_to_fit_then_arrows_step_through_them_and_open_stays_in_sight() {
         assert!(tab.right() <= open.left() + 0.5, "every tab fits before Open: {i} at {tab:?}, Open at {open:?}");
         previous_right = tab.right();
     }
+    // The marker stays beside Close even when the rest of the file name cannot fit.
+    let ctx = h.ctx.clone();
+    assert!(h.state_mut().apply_edit(&ctx, pdfcraft_engine::Edit::SetInfo { key: "Title".into(), value: "Draft".into() }));
+    h.run_steps(3);
+    let dirty_name = format!("* {}", name(4));
+    let tab = h.get_by_role_and_label(egui::accesskit::Role::Tab, &dirty_name).rect();
+    let close = h.get_by_role_and_label(egui::accesskit::Role::Button, &format!("Close {}", name(4))).rect();
+    let (_, _, label) = painted_text(&h).into_iter().find(|(s, ..)| s.starts_with("* Statement")).expect("the marked file name is painted");
+    assert!(tab.contains(label.left_center()) && !close.contains(label.left_center()), "the star is visible clear of Close");
     // Seven and twenty tabs: Open stays in sight left of Discord.
     for i in 5..7 {
         let ctx_h = h.ctx.clone();
@@ -2191,14 +2200,14 @@ fn cancelling_then_discarding_an_earlier_dirty_tab_preserves_the_selected_docume
     h.get_by_label("middle.pdf").click();
     h.run_steps(3);
     let discard = "Don't save";
-    close_named_tab(&mut h, "first.pdf, modified");
+    close_named_tab(&mut h, "* first.pdf");
     h.get_by_label(discard);
     h.get_by_label("Cancel").click();
     h.run_steps(3);
     assert_eq!(h.state().views.len(), 3);
     assert_eq!(h.state().active_ids().map(|(_, id)| id), Some(ids[1]));
     assert!(h.state().session.get(ids[0]).unwrap().dirty);
-    close_named_tab(&mut h, "first.pdf, modified");
+    close_named_tab(&mut h, "* first.pdf");
     h.get_by_label(discard).click();
     h.run_steps(3);
     assert_eq!(h.state().active_ids().map(|(_, id)| id), Some(ids[1]));
@@ -2254,11 +2263,11 @@ fn document_tab_identity_survives_dirty_labels_and_removing_an_earlier_document(
     let ctx_h = h.ctx.clone();
     assert!(h.state_mut().apply_edit(&ctx_h, pdfcraft_engine::Edit::SetInfo { key: "Title".into(), value: "Unsaved title".into() }));
     h.run_steps(3);
-    let dirty = h.get_by_role_and_label(Role::Tab, "middle.pdf, modified");
+    let dirty = h.get_by_role_and_label(Role::Tab, "* middle.pdf");
     assert_eq!(dirty.accesskit_node().id(), middle_id);
     assert!(dirty.is_focused());
     close_named_tab(&mut h, "first.pdf");
-    assert_eq!(h.get_by_role_and_label(Role::Tab, "middle.pdf, modified").accesskit_node().id(), middle_id);
+    assert_eq!(h.get_by_role_and_label(Role::Tab, "* middle.pdf").accesskit_node().id(), middle_id);
     assert_eq!(h.state().active, Some(0));
     assert_eq!(h.state().views.len(), 2);
     assert!(h.state().session.get(h.state().views[0].id).unwrap().dirty);

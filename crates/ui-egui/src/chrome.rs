@@ -35,7 +35,7 @@ pub(crate) fn shell(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     // The view controls in a bar above the document (#5240): the bar is its own row, so it never covers the page.
     let controls_bar = window_ui && app.rail_controls_top && app.active_ids().is_some() && !app.full_screen_document();
     let out = AppShell::new(WindowKey::main())
-        .toast_alignment(egui::Align2::CENTER_BOTTOM)
+        .toast_alignment(egui::Align2::RIGHT_TOP)
         .screen_mode(Bind::given(app.screen_mode))
         // A presentation shows the page and nothing else, so no reveal brings the bars back.
         .allow_reveal(false)

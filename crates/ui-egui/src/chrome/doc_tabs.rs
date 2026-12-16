@@ -12,13 +12,14 @@ use craft::platform::open::CAN_REVEAL;
 use craft::ui::buttons::Button;
 use craft::ui::contract::overlay::Dismiss;
 use craft::ui::contract::{
-    Bind, CollectionEvent, DropAt, DropKind, DropPlace, ListDrag, Props as _, ReorderRule, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
+    Bind, CollectionEvent, DropAt, DropKind, DropPlace, ListDrag, Props as _, ReorderRule, Show as _, ShowCollection as _, ShowContainer as _,
+    Sizing, WordSetCx as _,
 };
 use craft::ui::layout_components::Row;
 use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::popover::Popover;
 use craft::ui::runtime::windows::{self, WindowAction, WindowHost};
-use craft::ui::tabs::{Tab, TabStrip, TabStripOutput};
+use craft::ui::tabs::{Tab, TabStrip, TabStripOutput, TabWords};
 use craft::window::policy::Frame;
 
 use crate::PdfCraftApp;
@@ -79,14 +80,20 @@ pub(crate) fn strip(app: &mut PdfCraftApp, ui: &mut egui::Ui, place: Place) {
         strip
     };
     let show_strip = |ui: &mut egui::Ui, strip: TabStrip<'_, StripTab>| {
-        strip.show_items(ui, &source, &mut |key, _| {
+        strip.show_items(ui, &source, &mut |key, icx| {
             let Some(item) = entries_ref.iter().find(|entry| &entry.key == key) else {
                 return Tab::new("").closable(false);
             };
-            let mut tab = Tab::new(item.label.clone()).closable(item.closable);
-            if item.modified {
-                tab = tab.modified();
+            // A leading mark remains visible when the file name is elided. Keep the file's
+            // actual name on the close button and tell assistive technology what the mark means.
+            let mut tab = if item.modified {
+                Tab::new(format!("* {}", item.label))
+                    .description(tl!("Unsaved changes"))
+                    .close_label(icx.words::<TabWords>().close.fill(&[("tab", &item.label)]))
+            } else {
+                Tab::new(item.label.clone())
             }
+            .closable(item.closable);
             if let Some(icon) = &item.icon {
                 tab = tab.icon(icon.clone());
             }
@@ -144,13 +151,14 @@ fn build_strip_entries(app: &mut PdfCraftApp, ui: &egui::Ui, place: Place) -> (V
             .as_ref()
             .filter(|path| std::path::Path::new(path).file_name().is_some_and(|file| file.to_string_lossy() != doc.name.as_str()))
             .cloned();
+        let modified = app.has_unsaved_work(index);
         entries.push(StripEntry {
             key: StripTab::View(view.pane.key),
             label: name,
-            modified: doc.dirty,
+            modified,
             closable: !view.pinned,
             tooltip,
-            icon: Some(IconId::new(if view.pinned { "pin" } else { "file-text" })),
+            icon: if view.pinned { Some(IconId::new("pin")) } else { (!modified).then(|| IconId::new("file-text")) },
         });
     }
 

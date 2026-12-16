@@ -11,6 +11,8 @@ use crate::runtime::motion;
 use crate::runtime::toast::{self, Toast, ToastEnd};
 use egui::{Align2, IdSalt, Rect, Ui};
 
+mod status_text;
+
 /// The toasts of the cards shown last, so the layer's exit fade still shows them after the queue emptied.
 #[derive(Clone, Default)]
 struct Shown(Vec<Toast>);
@@ -50,7 +52,7 @@ impl ToastHost {
         Self::show_at(ui, window, body, None, card);
     }
 
-    /// Shows the queue at a bottom alignment of its body, or at the locale's trailing bottom corner when `None`.
+    /// Shows the queue at the given alignment, or at the locale's trailing bottom corner when `None`.
     pub fn show_at(ui: &Ui, window: &WindowKey, body: Rect, alignment: Option<Align2>, card: &mut dyn FnMut(&mut Ui, &Toast, IdSalt) -> CardOutcome) {
         let ctx = ui.ctx();
         if ui.is_sizing_pass() {
@@ -66,7 +68,7 @@ impl ToastHost {
             let _ = store::take::<Shown>(ctx, sub(id, "shown"));
             return;
         }
-        let mut toasts: Vec<Toast> = if open {
+        let toasts: Vec<Toast> = if open {
             cards.iter().map(|card| card.toast.clone()).collect()
         } else {
             store::peek_clone::<Shown>(ctx, sub(id, "shown")).unwrap_or_default().0
@@ -78,19 +80,16 @@ impl ToastHost {
         let anchor = areas::layer_to_screen(ctx, ui.layer_id()) * body;
         let layer = Layer { id, owner: id, overlay: &overlay, anchor, env: &env, exiting: !open, fade: presence.t, size: None, region: None };
         overlay::host(ctx, &layer, &mut |ui| {
-            for (at, toast) in toasts.iter_mut().enumerate() {
+            for (at, toast) in toasts.iter().enumerate() {
                 let live = cards.get(at);
                 let salt = IdSalt::new(("toast", live.map(|live| live.id), live.is_none().then_some(at)));
-                // The notice center supplies a standalone message as the title. Render it in the
-                // body face; a heading is useful when the card also has details or progress.
-                if toast.message.as_str().is_empty()
-                    && toast.lines.is_empty()
-                    && toast.progress.is_none()
-                    && let Some(message) = toast.title.take()
+                let out = if alignment == Some(Align2::RIGHT_TOP)
+                    && let Some(text) = status_text::message(toast)
                 {
-                    toast.message = message;
-                }
-                let out = card(ui, toast, salt);
+                    ui.push_id(salt, |ui| status_text::show(ui, &env, text)).inner
+                } else {
+                    card(ui, toast, salt)
+                };
                 if let Some(live) = live {
                     toast::shown(ctx, live.id, &announcement(&env, toast), out.hovered);
                     if let Some(end) = out.end {

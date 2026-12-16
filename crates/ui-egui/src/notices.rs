@@ -169,20 +169,17 @@ pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     show_opening(app, ui);
 }
 
-/// Shows the pending native document, above the toast stack.
+/// Shows the pending native document at the bottom of the reading area.
 #[cfg(not(target_arch = "wasm32"))]
 fn show_opening(app: &PdfCraftApp, ui: &mut egui::Ui) {
     let Some(notice) = &app.opening_notice else { return };
     let ctx = ui.ctx().clone();
     let screen = ctx.content_rect();
-    let window = craft::ui::runtime::env::WindowKey::main();
-    let toast_count = craft::ui::runtime::toast::cards(&ctx, &window).len();
-    let lift = (28.0 + toast_count as f32 * 120.0).min((screen.height() - 72.0).max(28.0));
 
     let _ = egui::Area::new(egui::Id::unique("opening-notice"))
         .order(egui::Order::Tooltip)
         .pivot(egui::Align2::CENTER_BOTTOM)
-        .fixed_pos(screen.center_bottom() - egui::vec2(0.0, lift))
+        .fixed_pos(screen.center_bottom() - egui::vec2(0.0, 28.0))
         .show(&ctx, |ui| {
             Notice::new(Tone::Neutral, notice.label.clone())
                 .layout(NoticeLayout::Toast)

@@ -36,6 +36,7 @@ pub enum SaveTarget {
 struct BrowserSave {
     ticket: PickId,
     bytes: Arc<Vec<u8>>,
+    target: SaveTarget,
 }
 
 /// What runs once a save has ended one way or the other, given the context of the pass it ends on.
@@ -256,7 +257,7 @@ impl PdfCraftApp {
         let mut request = PickRequest::save("document").file_name(file_name).suggested_extension("pdf");
         request.filters = vec![FileFilter::new("PDF", &["pdf"])];
         let ticket = self.host.files().save(request, bytes.to_vec());
-        pending.browser = Some(BrowserSave { ticket, bytes });
+        pending.browser = Some(BrowserSave { ticket, bytes, target });
         self.pending_save = Some(pending);
         false
     }
@@ -291,7 +292,7 @@ impl PdfCraftApp {
             Picked::Paths(paths) => match paths.first() {
                 Some(path) => {
                     let saved = self.finish_save(ctx, id, browser.bytes, Some(path.to_string_lossy().into_owned()));
-                    if saved {
+                    if saved && browser.target == SaveTarget::Copy {
                         self.notify_fmt("Saved {name}", &[("name", &short_name(path))]);
                     }
                     saved
@@ -509,14 +510,13 @@ impl PdfCraftApp {
         if !self.finish_save(ctx, id, bytes, Some(dest_text)) {
             return false;
         }
-        // A page that took the bytes reports where they went itself; the browser's downloads say
-        // nothing, so the notice does.
+        // The tab shows that its document is saved. A separate copy or a browser download
+        // has its own destination, which the tab doesn't show.
         if !to_page {
-            let short = short_name(dest);
             if cfg!(target_arch = "wasm32") {
-                self.notify_fmt("Downloaded {name}", &[("name", &short)]);
-            } else {
-                self.notify_fmt("Saved {name}", &[("name", &short)]);
+                self.notify_fmt("Downloaded {name}", &[("name", &short_name(dest))]);
+            } else if target == SaveTarget::Copy {
+                self.notify_fmt("Saved {name}", &[("name", &short_name(dest))]);
             }
         }
         #[cfg(target_os = "macos")]

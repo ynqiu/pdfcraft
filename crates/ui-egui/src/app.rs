@@ -731,7 +731,7 @@ impl PdfCraftApp {
 
     /// Notify with a `{name}`-style template in the UI language (placeholders filled once).
     pub fn notify_fmt(&mut self, template: &str, args: &[(&str, &str)]) {
-        self.notify(i18n::fmt(tl_ctx!("notification", template), args));
+        self.notify(i18n::fmt(tl!(template), args));
     }
 
     /// `true` while any open document still waits for page renders (used by headless capture).

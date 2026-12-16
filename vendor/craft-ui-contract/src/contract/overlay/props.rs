@@ -297,11 +297,12 @@ impl Overlay {
         overlay
     }
 
-    /// A toast stack at `corner` of `body`, a rect in the opener's layer space: the end-bottom corner of a window's body.
+    /// A toast stack growing inward from `corner` of `body`, a rect in the opener's layer space.
     /// Tab reaches its cards, and focus returns from them to where it came from when the last one ends.
     pub fn toast(body: Rect, corner: Align2) -> Overlay {
-        let align = if corner == Align2::CENTER_BOTTOM { Align::Center } else { Align::End };
-        let place = Place::anchored(Anchor::Corner(body, corner), Side::Above, align);
+        let align = if corner.x() == egui::Align::Center { Align::Center } else { Align::End };
+        let side = if corner.y() == egui::Align::Min { Side::Below } else { Side::Above };
+        let place = Place::anchored(Anchor::Corner(body, corner), side, align);
         let mut overlay = Overlay::base(Rank::Toast, place, OverlayFit::ContentCapped(NOTE_SHARE), OwnerClass::Widget, FocusPolicy::TAB_LAYER);
         overlay.dismiss = Dismiss::new().outside(Outside::Keep);
         overlay

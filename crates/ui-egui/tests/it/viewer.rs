@@ -1366,13 +1366,14 @@ fn tab_and_window_show_the_document_title_when_asked() {
 
 /// The document tab named `name`, saved or modified (the tab bar adds the modified state to the name).
 fn tab<'h>(h: &'h Harness<'static, PdfCraftApp>, name: &str) -> egui_kittest::Node<'h> {
-    let modified = format!("{name},");
+    let modified = format!("* {name}");
     let name = name.to_owned();
-    h.get_by(move |n| n.role() == egui::accesskit::Role::Tab && n.label().is_some_and(|l| l == name || l.starts_with(&modified)))
+    h.get_by(move |n| n.role() == egui::accesskit::Role::Tab && n.label().is_some_and(|l| l == name || l == modified))
 }
 
 #[test]
 fn the_window_title_marks_unsaved_changes_until_saved() {
+    use egui_kittest::kittest::NodeT;
     use pdfcraft_engine::Edit;
     // Removed on drop, so a failing assert below doesn't leave it behind.
     struct Dir(std::path::PathBuf);
@@ -1383,8 +1384,9 @@ fn the_window_title_marks_unsaved_changes_until_saved() {
     }
     let dir = Dir(std::env::temp_dir().join(format!("pdfcraft-title-dirty-{}", std::process::id())));
     std::fs::create_dir_all(&dir.0).unwrap();
-    // The Save pick is answered with b.pdf's own name, so the title changes only by the mark.
-    let files = Arc::new(ScriptedFiles::answering([Picked::Paths(vec![dir.0.join("b.pdf")])]));
+    let bad = dir.0.join("unwritable.pdf");
+    let picks = [Picked::Cancelled, Picked::Paths(vec![bad.clone()]), Picked::Paths(vec![dir.0.join("b.pdf")])];
+    let files = Arc::new(ScriptedFiles::answering(picks).failing_writes(bad));
     let mut h = harness_on(files, &Written::default());
     h.run_steps(2);
     assert_eq!(h.state().window_title, "b.pdf — PdfCraft");
@@ -1395,11 +1397,20 @@ fn the_window_title_marks_unsaved_changes_until_saved() {
     }
     h.run_steps(2);
     assert_eq!(h.state().window_title, "b.pdf • — PdfCraft", "unsaved changes (#3640)");
+    let dirty_tab = h.get_by_role_and_label(egui::accesskit::Role::Tab, "* b.pdf");
+    assert_eq!(dirty_tab.accesskit_node().description().as_deref(), Some("Unsaved changes"));
+    for outcome in ["cancelled picker", "failed write"] {
+        assert!(h.execute("file.save"));
+        h.run_steps(2);
+        assert!(h.query_by_role_and_label(egui::accesskit::Role::Tab, "* b.pdf").is_some(), "{outcome} leaves the tab marked");
+        h.get_by_role_and_label(egui::accesskit::Role::Tab, "a.pdf");
+    }
     assert!(h.execute("file.save"));
     h.run_steps(2);
     let s = h.state();
     assert!(!s.session.get(s.views[s.active.unwrap()].id).unwrap().dirty);
     assert_eq!(s.window_title, "b.pdf — PdfCraft", "saved");
+    h.get_by_role_and_label(egui::accesskit::Role::Tab, "b.pdf");
 }
 
 /// #3640: text typed but not yet applied is unsaved work too, as closing the tab says, so the
@@ -1425,6 +1436,7 @@ fn the_window_title_marks_a_draft_that_is_not_applied_yet() {
     assert!(!s.session.get(s.views[i].id).unwrap().dirty, "nothing applied to the document yet");
     assert_eq!(s.window_title, "b.pdf • — PdfCraft");
     assert_eq!(s.page_title, "b.pdf • — PdfCraft");
+    h.get_by_role_and_label(egui::accesskit::Role::Tab, "* b.pdf");
 }
 
 /// #3640: a document that arrives while the window or browser tab is hidden, when eframe runs

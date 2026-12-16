@@ -245,4 +245,3 @@
 @id	printPanel.oneSided	单面打印
 @id	printPanel.longEdge	沿长边翻转
 @id	printPanel.shortEdge	沿短边翻转
-notification	Saved {name}	已保存「{name}」
