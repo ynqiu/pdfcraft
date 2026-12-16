@@ -168,9 +168,13 @@ fn editing_tools(app: &mut PdfCraftApp, ui: &mut egui::Ui, width: f32, folded: b
         if opener.clicked() {
             open = !open;
         }
+        let margin = Env::of(ui).tokens.space.pad.control;
+        let body_width = width.min((ui.ctx().content_rect().width() - 4.0 * margin).max(0.0));
         Popover::new(label.to_owned(), Bind::bound(&mut open)).opened_by(&opener.response).show(ui, |ui, _| {
-            let w = width.min(ui.available_width());
-            ui.allocate_ui_with_layout(egui::vec2(w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| crate::hotbar::show_rail(app, ui));
+            // Use the same grid width on the popup's measuring and painting passes: otherwise
+            // a last slot can wrap after the popup has already measured a single row.
+            ui.set_width(body_width);
+            crate::hotbar::show_rail(app, ui);
         });
         ui.data_mut(|d| d.insert_temp(id, open));
     } else {
@@ -181,6 +185,8 @@ fn editing_tools(app: &mut PdfCraftApp, ui: &mut egui::Ui, width: f32, folded: b
         let rail_size = egui::vec2(width, tokens.size.rail.button + 2.0 * tokens.space.pad.control);
         let bounds = egui::Rect::from_center_size(slot.center(), rail_size);
         let mut rail = ui.new_child(egui::UiBuilder::new().max_rect(bounds));
+        let extra = (tokens.size.rail.button - slot.height()).max(0.0) * 0.5;
+        rail.set_clip_rect(ui.clip_rect().expand2(egui::vec2(0.0, extra)).intersect(bounds));
         in_room(&mut rail, bounds, |ui| crate::hotbar::show_rail(app, ui));
     }
 }

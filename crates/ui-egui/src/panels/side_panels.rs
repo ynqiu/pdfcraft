@@ -1638,6 +1638,8 @@ mod tests {
         overflow.click();
         h.run_steps(4);
         let popup = h.get_by_role_and_label(Role::Dialog, "Toolbar");
+        let editor = popup.get_by_role_and_label(Role::Button, "Edit toolbar");
+        assert!(popup.rect().contains_rect(editor.rect()), "the last button fits the open toolbar");
         let label = crate::commands::control_label("comment.highlight");
         let tool = popup.get_by_role_and_label(Role::Button, &label);
         assert!(tool.rect().right() <= width && tool.rect().left() >= 0.0);
