@@ -66,7 +66,7 @@ impl ToastHost {
             let _ = store::take::<Shown>(ctx, sub(id, "shown"));
             return;
         }
-        let toasts: Vec<Toast> = if open {
+        let mut toasts: Vec<Toast> = if open {
             cards.iter().map(|card| card.toast.clone()).collect()
         } else {
             store::peek_clone::<Shown>(ctx, sub(id, "shown")).unwrap_or_default().0
@@ -78,9 +78,18 @@ impl ToastHost {
         let anchor = areas::layer_to_screen(ctx, ui.layer_id()) * body;
         let layer = Layer { id, owner: id, overlay: &overlay, anchor, env: &env, exiting: !open, fade: presence.t, size: None, region: None };
         overlay::host(ctx, &layer, &mut |ui| {
-            for (at, toast) in toasts.iter().enumerate() {
+            for (at, toast) in toasts.iter_mut().enumerate() {
                 let live = cards.get(at);
                 let salt = IdSalt::new(("toast", live.map(|live| live.id), live.is_none().then_some(at)));
+                // The notice center supplies a standalone message as the title. Render it in the
+                // body face; a heading is useful when the card also has details or progress.
+                if toast.message.as_str().is_empty()
+                    && toast.lines.is_empty()
+                    && toast.progress.is_none()
+                    && let Some(message) = toast.title.take()
+                {
+                    toast.message = message;
+                }
                 let out = card(ui, toast, salt);
                 if let Some(live) = live {
                     toast::shown(ctx, live.id, &announcement(&env, toast), out.hovered);
