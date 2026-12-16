@@ -2,6 +2,8 @@
 mod plain;
 mod table;
 
+use super::transcript::{HistoryViewport, selectable_label};
+
 use std::sync::Arc;
 
 use craft_flow::{FBlock, FTable, Fmt, Inline, Kind, ListInfo, Para};
@@ -170,10 +172,15 @@ fn group_blocks(blocks: Vec<FBlock>) -> Vec<Block> {
     grouped
 }
 
-pub(super) fn show(ui: &mut Ui, source: &str, measured: &mut Measurements, visible: Option<egui::Rect>) {
+pub(super) fn show(ui: &mut Ui, source: &str, measured: &mut Measurements, visible: Option<HistoryViewport<'_>>) {
     let answer = ui.memory_mut(|memory| Arc::clone(memory.caches.cache::<FrameCache<Arc<Answer>, Parse>>().get(source)));
     match answer.as_ref() {
-        Answer::Plain(plain) => plain.show(ui, source),
+        Answer::Plain(plain) => {
+            let response = plain.show(ui, source);
+            if let Some(v) = visible {
+                v.item(1, 1).record(response.rect, ui.clip_rect());
+            }
+        }
         Answer::Markdown { blocks, fingerprint } => {
             if measured.fingerprint != Some(*fingerprint) {
                 measured.sizes.clear();
@@ -181,16 +188,23 @@ pub(super) fn show(ui: &mut Ui, source: &str, measured: &mut Measurements, visib
                 measured.fingerprint = Some(*fingerprint);
             }
             for (index, block) in blocks.iter().enumerate() {
+                let visible = visible.map(|v| v.item(1, index + 1));
                 if let Some(size) = measured.sizes.get(index)
                     && let Some(visible) = visible
                 {
                     let top = ui.next_widget_position().y;
-                    if top > visible.bottom() || top + size.y < visible.top() {
+                    if !visible.keeps_row(top, size.y) {
                         ui.allocate_space(*size);
                         continue;
                     }
                 }
-                let size = ui.push_id(index, |ui| show_block(ui, block, measured, index, visible)).response.rect.size();
+                let rect = ui.push_id(index, |ui| show_block(ui, block, measured, index, visible)).response.rect;
+                if let Some(v) = visible
+                    && !matches!(block, Block::Table(_))
+                {
+                    v.record(rect, ui.clip_rect());
+                }
+                let size = rect.size();
                 if let Some(old) = measured.sizes.get_mut(index) {
                     *old = size;
                 } else {
@@ -201,12 +215,12 @@ pub(super) fn show(ui: &mut Ui, source: &str, measured: &mut Measurements, visib
     }
 }
 
-fn show_block(ui: &mut Ui, block: &Block, measured: &mut Measurements, index: usize, visible: Option<egui::Rect>) {
+fn show_block(ui: &mut Ui, block: &Block, measured: &mut Measurements, index: usize, visible: Option<HistoryViewport<'_>>) {
     match block {
         Block::Table(table) => table::show(ui, table, measured.tables.entry(index).or_default(), visible),
         Block::Code(code) => {
             Frame::new().inner_margin(7).corner_radius(4).fill(ui.visuals().code_bg_color).show(ui, |ui| {
-                ui.add(Label::new(RichText::new(code).monospace()).wrap().selectable(true));
+                selectable_label(ui, Label::new(RichText::new(code).monospace()).wrap());
             });
         }
         Block::Paragraph(p, marker) => {
@@ -215,7 +229,7 @@ fn show_block(ui: &mut Ui, block: &Block, measured: &mut Measurements, index: us
             } else if let Some((indent, marker)) = marker {
                 ui.horizontal_top(|ui| {
                     ui.add_space((*indent as f32 * 12.).min(ui.available_width() * 0.25));
-                    ui.label(marker);
+                    selectable_label(ui, Label::new(marker));
                     ui.vertical(|ui| inlines(ui, p, false));
                 });
             } else if p.kind == Kind::Quote {
@@ -292,7 +306,7 @@ fn inlines(ui: &mut Ui, paragraph: &Para, header: bool) {
             };
             if let Some(url) = url {
                 if !job.is_empty() {
-                    ui.add(Label::new(std::mem::take(&mut job)).wrap().selectable(true));
+                    selectable_label(ui, Label::new(std::mem::take(&mut job)).wrap());
                 }
                 ui.hyperlink_to(LayoutJob::single_section(text.clone(), style), url);
             } else {
@@ -300,7 +314,7 @@ fn inlines(ui: &mut Ui, paragraph: &Para, header: bool) {
             }
         }
         if !job.is_empty() {
-            ui.add(Label::new(job).wrap().selectable(true));
+            selectable_label(ui, Label::new(job).wrap());
         }
     };
     if with_links {

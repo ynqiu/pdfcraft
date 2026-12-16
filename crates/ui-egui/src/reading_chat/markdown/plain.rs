@@ -23,8 +23,8 @@ struct Layout {
 }
 
 impl PlainAnswer {
-    pub(super) fn show(&self, ui: &mut Ui, source: &str) {
-        ui.add(Label::new(self.galley(ui, source)).selectable(true));
+    pub(super) fn show(&self, ui: &mut Ui, source: &str) -> egui::Response {
+        super::selectable_label(ui, Label::new(self.galley(ui, source)))
     }
 
     fn galley(&self, ui: &Ui, source: &str) -> Arc<Galley> {

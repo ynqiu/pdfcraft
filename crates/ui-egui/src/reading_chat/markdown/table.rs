@@ -1,4 +1,5 @@
 //! Measured cells retain the original grid's row heights, column widths and widget IDs.
+use super::HistoryViewport;
 use craft_flow::{FBlock, FTable};
 use egui::{Rect, Ui};
 
@@ -8,7 +9,7 @@ pub(super) struct Measurements {
     cells: Vec<Rect>,
 }
 
-pub(super) fn show(ui: &mut Ui, table: &FTable, measured: &mut Measurements, visible: Option<Rect>) {
+pub(super) fn show(ui: &mut Ui, table: &FTable, measured: &mut Measurements, visible: Option<HistoryViewport<'_>>) {
     let cols = table.rows.first().map_or(1, |r| r.len().max(1));
     let col_width = (ui.available_width() / cols as f32 - ui.spacing().item_spacing.x).max(64.0);
     if col_width != measured.col_width {
@@ -17,16 +18,17 @@ pub(super) fn show(ui: &mut Ui, table: &FTable, measured: &mut Measurements, vis
     }
     egui::ScrollArea::horizontal().id_salt("answer-table-scroll").auto_shrink([false, true]).show(ui, |ui| {
         egui::Grid::new(ui.scope_id().with("answer-table")).striped(true).min_col_width(col_width).max_col_width(col_width).show(ui, |ui| {
-            let viewport = visible.filter(|_| !ui.is_sizing_pass()).map(|r| r.intersect(ui.clip_rect()));
+            let viewport = visible.filter(|_| !ui.is_sizing_pass());
             let mut next_cell = 0;
             for row in &table.rows {
                 for cell in row {
                     let index = next_cell;
+                    let viewport = viewport.map(|v| v.item(2, index));
                     next_cell += 1;
                     let origin = ui.cursor().min.to_vec2();
                     if let (Some(local), Some(viewport)) = (measured.cells.get(index), viewport) {
                         let rect = local.translate(origin);
-                        if !viewport.intersects(rect) {
+                        if !viewport.keeps_cell(rect, ui.clip_rect()) {
                             // Match Ui::vertical's single parent allocation, including its auto ID.
                             ui.advance_cursor_after_rect(rect);
                             continue;
@@ -40,6 +42,9 @@ pub(super) fn show(ui: &mut Ui, table: &FTable, measured: &mut Measurements, vis
                             }
                         }
                     });
+                    if let Some(v) = viewport {
+                        v.record(response.response.rect, ui.clip_rect());
+                    }
                     if !ui.is_sizing_pass() {
                         let local = response.response.rect.translate(-origin);
                         if let Some(old) = measured.cells.get_mut(index) {
@@ -82,7 +87,7 @@ mod tests {
             let mut cache = Measurements::default();
             move |ui| {
                 let area = egui::ScrollArea::vertical().vertical_scroll_offset(offset.get()).show(ui, |ui| {
-                    show(ui, &source, &mut cache, filtered.get().then(|| ui.clip_rect()));
+                    show(ui, &source, &mut cache, filtered.get().then(|| ui.clip_rect().into()));
                 });
                 extent.set(area.content_size);
                 max_offset.set((area.content_size.y - area.inner_rect.height()).max(0.));
@@ -129,7 +134,7 @@ mod tests {
         let mut f = Fixture::new({
             let full = full.clone();
             let mut cache = Measurements::default();
-            move |ui| show(ui, source, &mut cache, (!full.get()).then(|| ui.clip_rect()))
+            move |ui| show(ui, source, &mut cache, (!full.get()).then(|| ui.clip_rect().into()))
         });
         f.room(egui::vec2(250., 230.)).idle(4);
         let endpoints = |target: &str, right: bool, f: &mut Fixture| {

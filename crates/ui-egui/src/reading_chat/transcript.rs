@@ -3,6 +3,7 @@ use craft::behavior::IconId;
 use craft::ui::buttons::IconButton;
 use craft::ui::contract::{Props as _, Show as _};
 use egui::{Align, Frame, Label, Layout, Margin, RichText, Ui};
+use std::cell::Cell;
 
 use super::{Conversation, Source, Turn};
 
@@ -23,6 +24,147 @@ pub(super) struct TranscriptLayout {
     tokens: std::sync::Arc<craft::ui::style::UiTokens>,
     language: crate::i18n::Lang,
     generation: u64,
+}
+
+// A location is the turn, block, and (for tables) cell in reading order. Remember
+// the visible spans containing the two native selection endpoints. Unlike pixel
+// offsets, these locations survive a font or width change and a subsequent reflow.
+type Location = [usize; 3];
+
+#[derive(Clone, Copy)]
+struct Span {
+    first: Location,
+    last: Location,
+}
+
+impl Span {
+    fn union(self, other: Self) -> Self {
+        Self { first: self.first.min(other.first), last: self.last.max(other.last) }
+    }
+
+    fn overlaps(self, other: Self) -> bool {
+        self.first <= other.last && other.first <= self.last
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SelectionEnds {
+    anchor: Span,
+    head: Span,
+}
+
+struct SelectingFrame {
+    id: egui::Id,
+    ends: Option<SelectionEnds>,
+    record: bool,
+    collect: bool,
+    seen: Cell<Option<Span>>,
+}
+
+impl SelectingFrame {
+    fn new(ui: &Ui) -> Self {
+        let id = ui.make_persistent_id("text-selection-ends");
+        let mut ends = ui.data(|d| d.get_temp::<SelectionEnds>(id));
+        let (pressed, down, released, shift, pointer, copy) = ui.input(|i| {
+            (
+                i.pointer.primary_pressed(),
+                i.pointer.primary_down(),
+                i.pointer.primary_released(),
+                i.modifiers.shift,
+                i.pointer.interact_pos(),
+                i.events.iter().any(|e| matches!(e, egui::Event::Copy | egui::Event::Cut)),
+            )
+        });
+        if ends.is_some()
+            && ((pressed && !shift) || (!down && !ui.ctx().plugin::<egui::text_selection::LabelSelectionState>().lock().has_selection()))
+        {
+            ends = None;
+            ui.data_mut(|d| d.remove::<SelectionEnds>(id));
+        }
+        let start = pressed && pointer.is_some_and(|p| ui.clip_rect().contains(p) && ui.ctx().layer_id_at(p) == Some(ui.layer_id()));
+        Self { id, ends, record: start || (ends.is_some() && (down || released)), collect: copy || released, seen: Cell::default() }
+    }
+
+    fn viewport(&self, ui: &Ui) -> HistoryViewport<'_> {
+        let mut view = HistoryViewport::from(ui.clip_rect().expand2(egui::vec2(0.0, ui.spacing().interact_size.y)));
+        view.pinned = self.ends.map(|ends| {
+            // egui collects the complete selected text for Copy and TextSelectionSettled.
+            // While dragging or reading, only keep the two endpoints and visible content.
+            if self.collect { SelectionEnds { anchor: ends.anchor.union(ends.head), ..ends } } else { ends }
+        });
+        view.seen = self.record.then_some(&self.seen);
+        view
+    }
+
+    fn finish(self, ui: &Ui) {
+        if let Some(head) = self.seen.get() {
+            let anchor = self.ends.map_or(head, |ends| ends.anchor);
+            ui.data_mut(|d| d.insert_temp(self.id, SelectionEnds { anchor, head }));
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct HistoryViewport<'a> {
+    visible: egui::Rect,
+    item: Span,
+    pinned: Option<SelectionEnds>,
+    seen: Option<&'a Cell<Option<Span>>>,
+}
+
+impl From<egui::Rect> for HistoryViewport<'_> {
+    fn from(visible: egui::Rect) -> Self {
+        Self { visible, item: Span { first: [0; 3], last: [usize::MAX; 3] }, pinned: None, seen: None }
+    }
+}
+
+impl HistoryViewport<'_> {
+    // Narrow the parent span to a turn (depth 0), block (1), or cell (2).
+    pub(super) fn item(mut self, depth: usize, index: usize) -> Self {
+        self.item.first[depth] = index;
+        self.item.last[depth] = index;
+        self
+    }
+
+    fn pinned(&self) -> bool {
+        self.pinned.is_some_and(|p| p.anchor.overlaps(self.item) || p.head.overlaps(self.item))
+    }
+
+    pub(super) fn keeps_row(&self, top: f32, height: f32) -> bool {
+        self.visible.y_range().intersects(egui::emath::Rangef::new(top, top + height)) || self.pinned()
+    }
+
+    pub(super) fn keeps_cell(&self, rect: egui::Rect, clip: egui::Rect) -> bool {
+        self.visible.intersect(clip).intersects(rect) || self.pinned()
+    }
+
+    pub(super) fn record(&self, rect: egui::Rect, clip: egui::Rect) {
+        if let Some(seen) = self.seen
+            && self.visible.intersect(clip).intersects(rect)
+        {
+            seen.set(Some(seen.get().map_or(self.item, |span| span.union(self.item))));
+        }
+    }
+}
+
+/// Register retained offscreen labels with the native selection engine. Its regular
+/// Label widget skips this step for clipped text, which would lose a scrolled-off
+/// endpoint or omit intervening paragraphs from Copy. Painting uses the scroll clip.
+pub(super) fn selectable_label(ui: &mut Ui, label: Label) -> egui::Response {
+    let (pos, galley, response) = label.selectable(true).layout_in_ui(ui);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), galley.text()));
+    let visible = ui.is_rect_visible(response.rect);
+    if visible || (ui.is_visible() && ui.ctx().plugin::<egui::text_selection::LabelSelectionState>().lock().has_selection()) {
+        let underline =
+            if response.has_focus() || response.highlighted() { egui::Stroke::new(1.0, ui.visuals().text_color()) } else { egui::Stroke::NONE };
+        egui::text_selection::LabelSelectionState::label_text_selection(ui, &response, pos, galley, ui.visuals().text_color(), underline);
+        #[cfg(target_os = "macos")]
+        if response.dragged_by(egui::PointerButton::Primary) && ui.ctx().plugin::<egui::text_selection::LabelSelectionState>().lock().has_selection()
+        {
+            crate::app::note_text_drag(ui.ctx());
+        }
+    }
+    response
 }
 
 impl Conversation {
@@ -62,35 +204,26 @@ impl Conversation {
                             turn.measured_row.take();
                         }
                     }
-                    let viewport = ui.clip_rect();
-                    let visible = viewport.expand2(egui::vec2(0.0, ui.spacing().interact_size.y));
+                    let selection = SelectingFrame::new(ui);
+                    let viewport = selection.viewport(ui);
                     let (focused, screen_reader) = ui.memory(|m| (m.focused(), m.options.screen_reader));
-                    // Selection and keyboard traversal may span widgets outside the current view.
-                    let (keyboard_access, press_origin) = ui.input(|i| {
-                        (
-                            i.key_pressed(egui::Key::Tab) || i.events.contains(&egui::Event::Copy),
-                            i.pointer.press_origin().filter(|_| i.pointer.primary_down()),
-                        )
-                    });
-                    let selecting_text = press_origin.is_some_and(|p| viewport.contains(p) && ui.ctx().layer_id_at(p) == Some(ui.layer_id()));
-                    // egui clears a label selection if either endpoint disappears from the widget tree.
-                    let keep_selection = selecting_text || ui.ctx().plugin::<egui::text_selection::LabelSelectionState>().lock().has_selection();
+                    let keyboard_access = ui.input(|i| i.key_pressed(egui::Key::Tab));
                     for (i, turn) in self.chronological().into_iter().enumerate() {
                         if i > 0 {
                             ui.add_space(12.0);
                         }
                         let mut measured = turn.measured_row.borrow_mut();
                         let has_focus = focused.is_some() && focused == measured.as_ref().and_then(|r| r.focus);
-                        let cull = !screen_reader && !has_focus && !keyboard_access && !keep_selection;
+                        let clipped = (!screen_reader && !has_focus && !keyboard_access).then_some(viewport.item(0, i));
                         if let Some(row) = measured.as_ref() {
                             let top = ui.next_widget_position().y;
-                            if cull && (top > visible.bottom() || top + row.size.y < visible.top()) {
+                            if clipped.is_some_and(|v| !v.keeps_row(top, row.size.y)) {
                                 ui.allocate_space(row.size);
                                 continue;
                             }
                         }
                         let cache = measured.get_or_insert_with(MeasuredRow::default);
-                        let row = ui.push_id(i, |ui| exchange(ui, turn, generation, &mut cache.blocks, cull.then_some(visible)));
+                        let row = ui.push_id(i, |ui| exchange(ui, turn, generation, &mut cache.blocks, clipped));
                         if let Some(source) = row.inner {
                             jump = Some(source);
                         }
@@ -106,19 +239,26 @@ impl Conversation {
                             *measured = None;
                         }
                     }
+                    selection.finish(ui);
                 });
             });
         jump
     }
 }
 
-fn exchange(ui: &mut Ui, turn: &Turn, generation: u64, blocks: &mut super::markdown::Measurements, visible: Option<egui::Rect>) -> Option<Source> {
+fn exchange(
+    ui: &mut Ui,
+    turn: &Turn,
+    generation: u64,
+    blocks: &mut super::markdown::Measurements,
+    visible: Option<HistoryViewport<'_>>,
+) -> Option<Source> {
     // The question is shorter and set in from the reply column. The answer uses the full measure.
     let max_width = ui.available_width() * 0.89;
     let rtl = ui.style().right_to_left;
     let trailing = if rtl { Align::Min } else { Align::Max };
     let leading = if rtl { Align::Max } else { Align::Min };
-    ui.with_layout(Layout::top_down(trailing), |ui| {
+    let question = ui.with_layout(Layout::top_down(trailing), |ui| {
         Frame::new().fill(ui.visuals().widgets.inactive.bg_fill).corner_radius(10).inner_margin(Margin::symmetric(9, 6)).show(ui, |ui| {
             ui.set_max_width((max_width - 18.0).max(1.0));
             if !turn.previews.is_empty() {
@@ -130,9 +270,12 @@ fn exchange(ui: &mut Ui, turn: &Turn, generation: u64, blocks: &mut super::markd
             }
             let question =
                 RichText::new(&turn.question).font(egui::FontId::proportional(14.0)).line_height(Some(20.0)).color(ui.visuals().text_color());
-            ui.add(Label::new(question).wrap().halign(leading).selectable(true));
+            selectable_label(ui, Label::new(question).wrap().halign(leading));
         });
     });
+    if let Some(view) = visible {
+        view.item(1, 0).record(question.response.rect, ui.clip_rect());
+    }
     ui.add_space(3.0);
     let search = super::slash::search_query(&turn.question).is_some();
     match &turn.result {
@@ -150,11 +293,14 @@ fn exchange(ui: &mut Ui, turn: &Turn, generation: u64, blocks: &mut super::markd
             super::markdown::show(ui, answer, blocks, visible);
         }
         Some(Err(error)) => {
-            ui.add(Label::new(RichText::new(error).color(ui.visuals().error_fg_color)).wrap().selectable(true));
+            let error = selectable_label(ui, Label::new(RichText::new(error).color(ui.visuals().error_fg_color)).wrap());
+            if let Some(view) = visible {
+                view.item(1, 1).record(error.rect, ui.clip_rect());
+            }
         }
     }
     let mut jump = None;
-    ui.horizontal_wrapped(|ui| {
+    let footer = ui.horizontal_wrapped(|ui| {
         let reference = turn.source.label();
         if search {
             ui.weak("Crossref");
@@ -177,6 +323,9 @@ fn exchange(ui: &mut Ui, turn: &Turn, generation: u64, blocks: &mut super::markd
             ui.ctx().copy_text(answer.clone());
         }
     });
+    if let Some(view) = visible {
+        view.item(1, usize::MAX).record(footer.response.rect, ui.clip_rect());
+    }
     jump
 }
 
@@ -316,6 +465,89 @@ mod tests {
         fixture.ctx().options_mut(|o| o.screen_reader = true);
         fixture.idle(2);
         assert!(fixture.ctx().widget_rect_last_pass(end_id).is_some(), "screen reader navigation needs the complete transcript");
+    }
+
+    #[test]
+    fn dragging_across_a_long_answer_keeps_both_ends_and_copies_the_offscreen_middle() {
+        use crate::reading_chat::selection_tests::PARAGRAPH_LAYOUTS;
+
+        let turns = (0..2)
+            .map(|turn| Turn {
+                measured_row: Default::default(),
+                saved_id: None,
+                created_ms: turn as i64,
+                context_allowed: true,
+                question: format!("Question {turn}"),
+                previews: vec![],
+                source: Source {
+                    page: turn,
+                    label: turn.to_string(),
+                    generation: 1,
+                    document: false,
+                    selection: None,
+                    archived_selection: false,
+                    passage_start: None,
+                    page_text: true,
+                    image: false,
+                },
+                result: Some(Ok((turn * 64..(turn + 1) * 64)
+                    .map(|n| format!("**Marker {n:03}.** A short sentence."))
+                    .collect::<Vec<_>>()
+                    .join("\n\n"))),
+            })
+            .collect();
+        let mut chat = Conversation { turns, ..Default::default() };
+        let mut fixture = Fixture::new(move |ui| {
+            chat.transcript(ui, 1);
+        });
+        fixture.room(egui::vec2(360., 270.)).idle(5);
+        let point = |fixture: &mut Fixture, n, index| {
+            let marker = format!("Marker {n:03}.");
+            fixture
+                .frame_shapes()
+                .into_iter()
+                .find_map(|shape| match shape {
+                    egui::Shape::Text(t) if t.galley.text().starts_with(&marker) && (0.0..260.).contains(&t.pos.y) => {
+                        Some(t.pos + t.galley.pos_from_cursor(egui::text::CCursor::new(index)).center().to_vec2())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("expected visible {marker}"))
+        };
+        let anchor = point(&mut fixture, 124, 11);
+        let nearby = point(&mut fixture, 123, 0);
+        fixture.drag_hold_at(anchor, nearby - anchor);
+        PARAGRAPH_LAYOUTS.with(Cell::take);
+        fixture.frame(vec![egui::Event::PointerMoved(nearby - egui::vec2(0., 1.))]);
+        let during_drag = PARAGRAPH_LAYOUTS.with(Cell::take);
+        assert!(during_drag < 64, "a text drag must not lay out a whole answer: {during_drag} paragraphs");
+
+        fixture
+            .frame_through(vec![egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0., 20_000.),
+                phase: egui::TouchPhase::Move,
+                modifiers: egui::Modifiers::NONE,
+                source: egui::MouseWheelSource::Wheel,
+            }])
+            .idle(30);
+        let head = point(&mut fixture, 3, 0);
+        fixture.frame(vec![egui::Event::PointerMoved(head)]).idle(2);
+        fixture.release_at(head).idle(2);
+        fixture.room(egui::vec2(145., 270.)).idle(4);
+
+        PARAGRAPH_LAYOUTS.with(Cell::take);
+        fixture.idle(1);
+        let after_release = PARAGRAPH_LAYOUTS.with(Cell::take);
+        eprintln!("Answer selection laid out {during_drag} paragraphs while dragging and {after_release} after release.");
+        assert!(after_release < 64, "keeping the selection must not expand the entire transcript: {after_release} paragraphs");
+        fixture.frame(vec![egui::Event::Copy]);
+        let copied = fixture.copied();
+        let text = copied.last().expect("native text selection survived scrolling the anchor offscreen and releasing");
+        assert!(text.starts_with("Marker 003.") && text.ends_with("Marker 124."), "copied endpoints: {text}");
+        for n in 3..=124 {
+            assert!(text.contains(&format!("Marker {n:03}.")), "omitted paragraph {n}");
+        }
     }
 
     #[test]
