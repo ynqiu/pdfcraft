@@ -87,17 +87,26 @@ impl ReadingChat {
     }
 
     pub(super) fn finish_model_settings(&mut self, ctx: &egui::Context) {
+        if self.save_model_settings(ctx) {
+            self.settings_open = false;
+            self.focus_requested = true;
+        }
+    }
+
+    pub(super) fn save_model_settings(&mut self, ctx: &egui::Context) -> bool {
         // A late completion cannot change the editor or report a superseded choice's error.
         self.memory.save_reply = None;
         match self.queue_model_settings(ctx) {
             Ok(()) => {
-                self.settings_open = false;
-                self.focus_requested = true;
                 if self.memory.profile.is_some() {
                     self.memory.error = None;
                 }
+                true
             }
-            Err(error) => self.model_save_failed(error),
+            Err(error) => {
+                self.model_save_failed(error);
+                false
+            }
         }
     }
 
@@ -272,6 +281,14 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    impl ModelMemory {
+        pub(in crate::reading_chat) fn for_test_profile(dir: &Path) -> Self {
+            let mut memory = Self::default();
+            memory.profile = Some(dir.to_owned());
+            memory
+        }
+    }
 
     #[test]
     fn rapid_model_changes_return_before_the_lease_is_released_and_flush_in_order_on_exit() {

@@ -49,7 +49,7 @@ impl Connection {
         self.key_field_epoch = self.key_field_epoch.wrapping_add(1);
     }
 
-    pub(super) fn settings(&mut self, ui: &mut egui::Ui, models: &mut RemoteModels) -> SettingsEdits {
+    pub(super) fn settings(&mut self, ui: &mut egui::Ui, models: &mut RemoteModels, credentials_ready: bool) -> SettingsEdits {
         let mut changed = setting(ui, tl!("Base URL"), "https://api.example.com/v1", &mut self.url, 2048, None);
         if changed {
             // The new destination receives a fresh password editor, including its undo history.
@@ -62,9 +62,11 @@ impl Connection {
             // Drop the receiver as well as the visible list. A late reply belongs to the old credentials.
             *models = RemoteModels::default();
         }
-        setting(ui, tl!("Model ID"), tl!("Enter the provider’s model ID"), &mut self.model, 256, None);
-        let picked = models.show(ui, &self.url, &self.key, &mut self.model);
-        ui.small(tl!("Click Done to remember this connection. On macOS, this also saves the API key in the Keychain. Clear the key and click Done to forget it."));
+        let picked = ui.add_enabled_ui(credentials_ready || changed, |ui| models.show(ui, &self.url, &self.key, &mut self.model)).inner;
+        ui.collapsing(tl!("Enter a model ID manually"), |ui| {
+            setting(ui, tl!("Model ID"), tl!("Enter the provider’s model ID"), &mut self.model, 256, None);
+        });
+        ui.small(tl!("Choosing a model or clicking Done saves this connection. On macOS the API key is stored in Keychain. To remove it, clear the key and click Done."));
         SettingsEdits { credentials_changed: changed, picked_model: picked }
     }
 
@@ -141,7 +143,7 @@ mod tests {
         let (data, count) = (Rc::clone(&connection), Rc::clone(&changes));
         let mut models = RemoteModels::default();
         let mut ui = Fixture::new(move |ui| {
-            if data.borrow_mut().settings(ui, &mut models).credentials_changed {
+            if data.borrow_mut().settings(ui, &mut models, true).credentials_changed {
                 count.set(count.get() + 1);
             }
         });
@@ -154,6 +156,9 @@ mod tests {
         assert_eq!(connection.borrow().url, "https://one.example/v1");
         assert_eq!(changes.get(), 1);
 
+        assert!(ui.by_label("Model ID").is_none());
+        ui.click(&ui.by_label("Enter a model ID manually").unwrap());
+        ui.settle();
         let model = ui.by_label("Model ID").unwrap();
         ui.click(&model);
         assert!(commands::fire(ui.ctx(), "edit.paste", FireSource::Menu));

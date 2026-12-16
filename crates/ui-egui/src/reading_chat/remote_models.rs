@@ -3,7 +3,7 @@ use std::sync::mpsc::Receiver;
 
 use craft::behavior::IconId;
 use craft::theme::ControlSize;
-use craft::ui::buttons::{Button, IconButton};
+use craft::ui::buttons::IconButton;
 use craft::ui::contract::{Bind, Props as _, Show as _, Sizing};
 use craft::ui::runtime::env::Env;
 use craft::ui::text::TextField;
@@ -13,7 +13,6 @@ use super::{Reply, background, compatible, picker_rows, poll};
 #[derive(Default)]
 pub(super) struct RemoteModels {
     state: State,
-    filter: String,
     pub(super) efforts: std::collections::BTreeMap<String, Vec<String>>,
     picker_filter: String,
 }
@@ -25,7 +24,6 @@ enum State {
     Loading(Receiver<Reply<compatible::Catalog>>),
     Ready {
         ids: Vec<String>,
-        expanded: bool,
     },
     Failed(String),
 }
@@ -67,7 +65,7 @@ impl RemoteModels {
             self.fetch(ui.ctx(), base, key);
         }
         let ids = match &self.state {
-            State::Ready { ids, .. } => ids.as_slice(),
+            State::Ready { ids } => ids.as_slice(),
             _ => &[],
         };
         let manual = (valid && !configured_model.is_empty() && !ids.iter().any(|id| id == configured_model)).then_some(configured_model);
@@ -94,7 +92,7 @@ impl RemoteModels {
             State::Idle if models.is_empty() && query.is_empty() => {
                 ui.weak(tl!("Connect a provider in Model settings."));
             }
-            State::Ready { ids, .. } if ids.is_empty() && manual.is_none() => {
+            State::Ready { ids } if ids.is_empty() && manual.is_none() => {
                 ui.weak(tl!("No models listed. Enter a model ID in Model settings."));
             }
             _ if !query.is_empty() && models.is_empty() => {
@@ -112,7 +110,7 @@ impl RemoteModels {
             self.state = match result {
                 Ok(catalog) => {
                     self.efforts = catalog.efforts;
-                    State::Ready { ids: catalog.ids, expanded: true }
+                    State::Ready { ids: catalog.ids }
                 }
                 Err(error) => State::Failed(error),
             };
@@ -120,43 +118,26 @@ impl RemoteModels {
     }
 
     pub(super) fn show(&mut self, ui: &mut egui::Ui, base: &str, key: &str, selected: &mut String) -> bool {
-        self.update();
-        if let State::Ready { expanded: expanded @ false, .. } = &mut self.state {
-            if Button::new(tl!("Choose another model")).show(ui).clicked() {
-                *expanded = true;
+        let label = tl!("API model");
+        ui.label(label);
+        let current = selected.trim();
+        let text = if current.is_empty() { tl!("Choose model") } else { current };
+        let mut picked = None;
+        let trigger = picker_rows::settings_dropdown(ui, label, text.to_owned(), |ui| {
+            // Sizing an unopened or newly opened menu must never start a provider request.
+            let fetch = matches!(self.state, State::Idle) && !ui.is_sizing_pass() && !craft::ui::runtime::measure::active(ui.ctx());
+            picked = self.picker(ui, base, key, fetch, current, true);
+            if picked.is_some() {
+                ui.close();
             }
-            return false;
+        });
+        if trigger.clicked() {
+            self.picker_filter.clear();
         }
-        let action = match self.state {
-            State::Loading(_) => {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(tl!("Fetching models…"));
-                });
-                return false;
-            }
-            State::Idle => tl!("Fetch available models"),
-            State::Failed(_) => tl!("Retry fetching models"),
-            State::Ready { .. } => tl!("Refresh available models"),
-        };
-        if Button::new(action).enabled(compatible::destination_host(base).is_ok()).show(ui).clicked() {
-            self.fetch(ui.ctx(), base, key);
-            return false;
-        }
-        match &mut self.state {
-            State::Failed(error) => {
-                ui.label(error.as_str());
-                ui.weak(tl!("You can still enter a model ID above."));
-            }
-            State::Ready { ids, .. } if ids.is_empty() => {
-                ui.weak(tl!("This service listed no models. Enter a model ID above."));
-            }
-            State::Ready { ids, expanded } if model_choices(ui, ids, &mut self.filter, selected) => {
-                *expanded = false;
-                self.filter.clear();
-                return true;
-            }
-            _ => {}
+        if let Some(model) = picked {
+            *selected = model;
+            trigger.request_focus();
+            return true;
         }
         false
     }
@@ -212,35 +193,6 @@ fn picker_choices(ui: &mut egui::Ui, models: &[&str], selected: Option<&str>) ->
     picked
 }
 
-fn model_choices(ui: &mut egui::Ui, ids: &[String], filter: &mut String, selected: &mut String) -> bool {
-    TextField::new(tl!("Search models"), Bind::bound(filter))
-        .id_salt("reading-model-filter")
-        .placeholder(tl!("Search models"))
-        .sizing(Sizing::FillWidth)
-        .limit(256)
-        .show(ui);
-    let query = filter.trim().to_lowercase();
-    let matches: Vec<_> = ids.iter().filter(|id| query.is_empty() || id.to_lowercase().contains(&query)).collect();
-    if matches.is_empty() {
-        ui.weak(tl!("No models match this search."));
-        return false;
-    }
-    let mut picked = false;
-    let height = ui.spacing().interact_size.y;
-    egui::ScrollArea::vertical().id_salt("reading-available-models").max_height(height * 4.5).show_rows(ui, height, matches.len(), |ui, range| {
-        for id in &matches[range] {
-            let active = selected == *id;
-            let label = if active { format!("✓  {id}") } else { (*id).clone() };
-            let item = egui::Button::selectable(active, label).truncate();
-            if ui.add_sized([ui.available_width(), height], item).accessible_name(id.as_str()).on_hover_text(id.as_str()).clicked() {
-                selected.clone_from(id);
-                picked = true;
-            }
-        }
-    });
-    picked
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -255,11 +207,19 @@ mod tests {
         let model = Rc::new(RefCell::new(String::from("manual")));
         let chosen = Rc::clone(&model);
         let ids: Vec<String> = (0..150).map(|n| format!("provider/model-{n:03}")).collect();
-        let mut listing = RemoteModels { state: State::Ready { ids, expanded: true }, ..Default::default() };
+        let (tx, rx) = mpsc::channel();
+        let mut listing = RemoteModels { state: State::Loading(rx), ..Default::default() };
         let mut ui = Fixture::new(move |ui| {
             listing.show(ui, "https://example.org/v1", "", &mut chosen.borrow_mut());
         });
         ui.settle();
+        assert!(ui.by_label("Search models").is_none(), "the closed settings picker takes only one row");
+        ui.click(&ui.by_label("API model").unwrap());
+        ui.settle();
+        assert!(ui.by_label("manual").is_some(), "the current ID is available even when the provider omitted it");
+        tx.send(Ok(compatible::Catalog { ids, ..Default::default() })).unwrap();
+        ui.settle();
+        assert!(ui.by_label("provider/model-000").is_some(), "results arrive in the already-open popup");
         assert!(ui.by_label("provider/model-142").is_none(), "distant rows are virtualized");
         let search = ui.by_label("Search models").unwrap();
         ui.click(&search);
@@ -267,11 +227,15 @@ mod tests {
         assert_eq!(&*model.borrow(), "manual");
         let row = ui.by_label("provider/model-142").unwrap();
         ui.click(&row);
+        ui.settle();
         assert_eq!(&*model.borrow(), "provider/model-142");
         assert!(ui.by_label("Search models").is_none());
-        let reopen = ui.by_label("Choose another model").unwrap();
-        ui.click(&reopen);
-        assert!(ui.by_label("Search models").is_some());
+        let reopen = ui.by_label("API model").unwrap();
+        assert_eq!(ui.tree().value_of(reopen.node), Some("provider/model-142"));
+        ui.key(egui::Key::Enter, egui::Modifiers::NONE);
+        ui.settle();
+        assert!(ui.by_label("Search models").is_some(), "focus returns to the picker after selection");
+        assert!(ui.by_label("provider/model-000").is_some(), "reopening clears the search");
     }
 
     #[test]
@@ -280,10 +244,8 @@ mod tests {
         let answer = Rc::clone(&chosen);
         let bounds = Rc::new(Cell::new(egui::Rect::NOTHING));
         let frame_bounds = Rc::clone(&bounds);
-        let mut listing = RemoteModels {
-            state: State::Ready { ids: (0..150).map(|i| format!("provider/model-{i:03}")).collect(), expanded: false },
-            ..Default::default()
-        };
+        let mut listing =
+            RemoteModels { state: State::Ready { ids: (0..150).map(|i| format!("provider/model-{i:03}")).collect() }, ..Default::default() };
         let mut ui = Fixture::new(move |ui| {
             // Before a catalog arrives, an anchored popup may only have had room for a spinner.
             let frame = ui.allocate_ui_with_layout(egui::vec2(300.0, 10.0), egui::Layout::top_down(egui::Align::Min), |ui| {
@@ -311,14 +273,18 @@ mod tests {
     }
 
     #[test]
-    fn choosing_a_remote_model_closes_settings_and_reopening_keeps_it() {
+    fn choosing_a_remote_model_saves_it_while_settings_remain_open() {
         use crate::reading_chat::ReadingChat;
         use crate::reading_chat::connection::Service;
+        use crate::reading_chat::model_memory::ModelMemory;
+        use crate::reading_chat::model_settings::ModelSettings;
 
+        let profile = tempfile::tempdir().unwrap();
         let chat = Rc::new(RefCell::new(ReadingChat {
             service: Service::Compatible,
             settings_open: true,
-            remote_models: RemoteModels { state: State::Ready { ids: vec!["example-model".into()], expanded: true }, ..Default::default() },
+            memory: ModelMemory::for_test_profile(profile.path()),
+            remote_models: RemoteModels { state: State::Ready { ids: vec!["example-model".into()] }, ..Default::default() },
             ..Default::default()
         }));
         let data = Rc::clone(&chat);
@@ -326,14 +292,21 @@ mod tests {
         ui.settle();
         let key = ui.by_label("API key (optional)").unwrap();
         assert_eq!(ui.tree().value_of(key.node), None);
+        ui.click(&ui.by_label("API model").unwrap());
+        ui.settle();
         let row = ui.by_label("example-model").unwrap();
         ui.click(&row);
-        assert!(!chat.borrow().settings_open);
+        ui.settle();
+        assert!(chat.borrow().settings_open && ui.by_label("Done").is_some());
+        assert!(ui.by_label("Search models").is_none());
         assert_eq!(chat.borrow().remote.model(), "example-model");
-        assert!(ui.by_label("API key (optional)").is_none());
+        chat.borrow_mut().finish_model_writes();
+        assert_eq!(ModelSettings::read_in(profile.path()).unwrap().remote_model, "example-model", "the model is saved before Done");
+        ui.click(&ui.by_label("Done").unwrap());
+        ui.settle();
         ui.click(&ui.by_label("Model settings").unwrap());
-        assert!(ui.by_label("Choose another model").is_some());
-        assert!(ui.by_label("Model ID").is_some());
+        ui.settle();
+        assert_eq!(ui.tree().value_of(ui.by_label("API model").unwrap().node), Some("example-model"));
     }
 
     #[test]
@@ -341,21 +314,21 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let remote = Rc::new(RefCell::new(RemoteModels {
             state: State::Loading(rx),
-            filter: "old".into(),
+            picker_filter: "old".into(),
             efforts: [("shared-model-id".into(), vec!["high".into()])].into(),
             ..Default::default()
         }));
         let ui_models = Rc::clone(&remote);
         let mut connection = Connection::default();
         let mut ui = Fixture::new(move |ui| {
-            connection.settings(ui, &mut ui_models.borrow_mut());
+            connection.settings(ui, &mut ui_models.borrow_mut(), true);
         });
         ui.settle();
         let key = ui.by_label("API key (optional)").unwrap();
         ui.click(&key);
         ui.frame_through(vec![egui::Event::Paste("example-only".into())]);
         assert!(matches!(remote.borrow().state, State::Idle));
-        assert!(remote.borrow().filter.is_empty());
+        assert!(remote.borrow().picker_filter.is_empty());
         assert!(remote.borrow().efforts.is_empty(), "another account can publish different levels for the same model");
         assert!(tx.send(Ok(compatible::Catalog { ids: vec!["from-old-account".into()], ..Default::default() })).is_err());
     }

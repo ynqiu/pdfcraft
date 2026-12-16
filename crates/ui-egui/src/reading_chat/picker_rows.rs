@@ -26,7 +26,7 @@ pub(super) fn catalog_scroll(ui: &Ui, salt: &'static str) -> egui::ScrollArea {
 /// A menu whose contents can grow after an asynchronous model lookup finishes.
 pub(super) fn settings_dropdown(ui: &mut Ui, label: &str, text: String, options: impl FnOnce(&mut Ui)) -> Response {
     let width = ui.available_width();
-    let button = egui::Button::new(text).right_text("⌄").truncate();
+    let button = egui::Button::new(text.as_str()).right_text("⌄").truncate();
     let response = ui.add_sized([width, ui.spacing().interact_size.y], button).accessible_name(label);
     let open = egui::Popup::menu(&response)
         .width(width)
@@ -34,9 +34,13 @@ pub(super) fn settings_dropdown(ui: &mut Ui, label: &str, text: String, options:
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show(options)
         .is_some();
+    if open && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+        response.request_focus();
+    }
     ui.ctx().accesskit_node_builder(response.id, |node| {
         node.set_has_popup(egui::accesskit::HasPopup::Menu);
         node.set_expanded(open);
+        node.set_value(text.as_str());
     });
     response
 }

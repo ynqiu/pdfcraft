@@ -241,6 +241,15 @@ fn open_provider_settings(h: &mut Harness<'static, PdfCraftApp>, lang: pdfcraft_
     h.run_steps(3);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn open_manual_model_id(h: &mut Harness<'static, PdfCraftApp>, lang: pdfcraft_ui_egui::i18n::Lang) {
+    use pdfcraft_ui_egui::i18n::tr;
+    if h.query_by_role_and_label(Role::TextInput, tr(lang, "Model ID")).is_none() {
+        h.get_by_label(tr(lang, "Enter a model ID manually")).click();
+        h.run_steps(4);
+    }
+}
+
 /// Opens `p` with something in it and names its snapshot. No wildcard on purpose: a new
 /// `RightPanel` stops this file compiling until it is set up here (and listed in [`ALL`]).
 fn open(p: RightPanel) -> (Harness<'static, PdfCraftApp>, &'static str) {
@@ -369,6 +378,7 @@ fn reading_assistant_paste_from_a_menu_and_a_keyboard_stays_in_the_focused_input
     });
     h.run_steps(6);
     open_provider_settings(&mut h, pdfcraft_ui_egui::i18n::Lang::EN);
+    open_manual_model_id(&mut h, pdfcraft_ui_egui::i18n::Lang::EN);
     let id = h.state().views[0].id;
     let generation = h.state().session.get(id).unwrap().edit_generation();
 
@@ -409,6 +419,7 @@ fn a_pasted_screenshot_appears_only_in_the_focused_question_and_leaves_the_docum
     let pixels = Arc::new(egui::ColorImage::filled([48, 24], egui::Color32::LIGHT_BLUE));
     let remove = "Remove screenshot";
     open_provider_settings(&mut h, pdfcraft_ui_egui::i18n::Lang::EN);
+    open_manual_model_id(&mut h, pdfcraft_ui_egui::i18n::Lang::EN);
     h.get_by_role_and_label(Role::TextInput, "Model ID").click();
     h.run_steps(2);
     h.event(egui::Event::PasteImage(Arc::clone(&pixels)));
@@ -537,6 +548,7 @@ mod reading_layout {
         assert!(h.query_by_role_and_label(Role::Button, no_model).is_none());
         h.get_by_role_and_label(Role::Button, tr(lang, "Model settings")).click();
         h.run_steps(3);
+        open_manual_model_id(&mut h, lang);
         let address = format!("https://{}example.invalid/v1", "very-long-provider-subdomain.".repeat(6));
         let model = format!("example/{}", "very-long-deployment-name-".repeat(8));
         let draft = "请解释本页论证并标出证据。 Compare the alternatives on this page.\n".repeat(16);
@@ -579,9 +591,9 @@ mod reading_layout {
         composer(&h, lang);
         h.get_by_role_and_label(Role::Button, &model).click();
         h.run_steps(4);
-        let model_input = h.get_by_role_and_label(Role::TextInput, tr(lang, "Model ID"));
-        assert_eq!(model_input.value().as_ref(), Some(&model));
-        assert!((current.left() - model_input.rect().left()).abs() < 2.0, "the model name and its settings use the same left margin");
+        let model_picker = h.get_by_role_and_label(Role::Button, tr(lang, "API model"));
+        assert_eq!(model_picker.value().as_ref(), Some(&model));
+        assert!((current.left() - model_picker.rect().left()).abs() < 2.0, "the model name and its settings use the same left margin");
 
         // At a smaller height the settings extend beyond their own viewport. Scroll through
         // them with the pointer over the controls and leave the composer available the whole time.
@@ -603,9 +615,9 @@ mod reading_layout {
         h.run_steps(30);
         let url_after = h.query_by_role_and_label(Role::TextInput, url).map(|n| n.rect());
         assert!(url_after.is_none_or(|r| r.top() < url_before.top() - 5.0), "settings must scroll: {url_before:?} to {url_after:?}");
-        let fetch = h.get_by_role_and_label(Role::Button, tr(lang, "Fetch available models")).rect();
+        let picker = h.get_by_role_and_label(Role::Button, tr(lang, "API model")).rect();
         let dock = panel(&h, tr(lang, "Reading assistant")).rect();
-        assert!(dock.contains_rect(fetch) && fetch.bottom() <= question.top(), "the model-fetch button is reachable above the composer: {fetch:?}");
+        assert!(dock.contains_rect(picker) && picker.bottom() <= question.top(), "the model picker is reachable above the composer: {picker:?}");
         assert_eq!(composer(&h, lang), question, "scrolling the settings cannot move the composer");
         assert_eq!(h.get_by_role_and_label(Role::MultilineTextInput, tr(lang, "Question")).value().as_ref(), Some(&draft));
     }

@@ -238,7 +238,7 @@ impl ReadingChat {
                 false
             }
             Service::Compatible => {
-                let edits = self.remote.settings(ui, &mut self.remote_models);
+                let edits = self.remote.settings(ui, &mut self.remote_models, !self.memory.loading());
                 if edits.credentials_changed {
                     self.memory.cancel_lookup();
                     self.connection_epoch = self.connection_epoch.wrapping_add(1);
@@ -252,7 +252,11 @@ impl ReadingChat {
         };
         self.effort_control(ui);
         if picked {
-            self.finish_model_settings(ui.ctx());
+            if self.service == Service::Compatible {
+                self.save_model_settings(ui.ctx());
+            } else {
+                self.finish_model_settings(ui.ctx());
+            }
         }
     }
 

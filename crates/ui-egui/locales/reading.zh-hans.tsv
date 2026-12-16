@@ -187,7 +187,7 @@
 	The Mac Keychain could not remove the saved API key.	Mac 钥匙串未能移除保存的 API 密钥。
 	Secure storage for model API keys is unavailable on this platform.	当前平台无法安全保存模型 API 密钥。
 	Enter to send, Shift+Enter for a new line	Enter 发送，Shift+Enter 换行
-	Click Done to remember this connection. On macOS, this also saves the API key in the Keychain. Clear the key and click Done to forget it.	点「完成」记住连接设置。在 Mac 上，密钥也会保存到钥匙串。清空密钥并点「完成」即可移除。
+	Choosing a model or clicking Done saves this connection. On macOS the API key is stored in Keychain. To remove it, clear the key and click Done.	选择模型或点「完成」即可保存连接。Mac 会将 API 密钥存入钥匙串。要移除密钥，请清空密钥栏并点「完成」。
 	Could not load the saved model settings.	无法读取已保存的模型设置。
 	Could not save the model settings.	无法保存模型设置。
 	Codex CLI	Codex CLI
@@ -240,3 +240,4 @@
 	If this model rejects the reasoning effort, select Default and try again.	如果该模型不支持所选推理强度，请选择「默认」后重试。
 	Invalid reasoning effort. Choose another level in Model settings.	推理强度无效，请在「模型设置」中选择其他档位。
 	Choose a thinking level supported by the selected Ollama model.	请选择当前 Ollama 模型支持的推理档位。
+	API model	API 模型
