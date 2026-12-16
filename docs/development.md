@@ -67,6 +67,15 @@ For a native timing comparison, use the same page, zoom, window size, and reply 
 Alternate build order after warm-up and compare the slower frames as well as the median.
 Measure model response time separately.
 
+On macOS, also test at the reader's actual window size and display scale. Drag across a PDF
+line, then drag inside a long answer and copy across paragraphs. Include a quote, a numbered
+list, and several open document tabs. Check how closely the selection follows the pointer
+during the drag and when the button is released. A fast input handler or a steady frame
+rate alone can miss an extra display refresh between the input and its visible highlight.
+For instrumented comparisons, pair the delivered pointer position with the Metal drawable's
+presentation time and check the highlighted endpoint. Verify that regular presentation
+resumes when the drag ends or the window loses focus.
+
 ## Annotation tool pin
 
 The annotation quick bar's **Keep tool selected** pin is a shared preference, stored as the

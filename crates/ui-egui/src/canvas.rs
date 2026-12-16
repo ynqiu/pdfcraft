@@ -1429,6 +1429,14 @@ fn page_before(ui: &mut egui::Ui, body: &PageBody<'_>, callbacks: &mut PageCallb
         if let Some(why) = finish.refused.take() {
             session.objects.notice = Some(why);
         }
+        #[cfg(target_os = "macos")]
+        if session.select_dragged
+            && session.text.selection.is_some()
+            && page_tools::tool_selects_text(cx.tool, cx.preparing)
+            && matches!(pass.press.phase, PressPhase::DragStart { .. } | PressPhase::Drag { .. })
+        {
+            crate::app::note_text_drag(ui.ctx());
+        }
         tool_view = reply.view;
         if edge_pass.is_some()
             && session.select_dragged

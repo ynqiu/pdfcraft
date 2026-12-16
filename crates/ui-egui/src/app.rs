@@ -42,7 +42,7 @@ pub(crate) mod reload;
 pub mod settings;
 mod window;
 #[cfg(target_os = "macos")]
-pub(crate) use metal_fullscreen::MetalFullscreen;
+pub(crate) use metal_fullscreen::{MetalFullscreen, note_text_drag};
 
 pub(crate) use clipboard::{ObjectClipMark, copy_refused, print_refused};
 pub(crate) use control::AgentInput;
@@ -841,8 +841,6 @@ impl eframe::App for PdfCraftApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         #[cfg(not(target_arch = "wasm32"))]
         embed::before_ui(ui.ctx(), frame);
-        #[cfg(target_os = "macos")]
-        self.metal_fullscreen.apply(ui.ctx(), frame);
         #[cfg(target_arch = "wasm32")]
         let _ = frame;
         self.begin_ui();
@@ -854,6 +852,8 @@ impl eframe::App for PdfCraftApp {
         let ctx = ui.ctx().clone();
         let scope = self.agent_scope();
         crate::agent_scope::confine(scope.as_ref(), || self.guarded_frame(&ctx, |app| app.ui_unguarded(ui)));
+        #[cfg(target_os = "macos")]
+        self.metal_fullscreen.apply(&ctx, frame);
         self.settle_agent_input(&ctx);
         self.end_ui();
         if !self.frame_panicked
