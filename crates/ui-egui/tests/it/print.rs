@@ -524,6 +524,42 @@ fn print_is_disabled_while_the_page_range_is_invalid() {
 }
 
 #[test]
+fn the_duplex_picker_sends_the_chosen_edge_to_the_selected_printer() {
+    let mut h = rig_on(saves(0), |app| {
+        app.open_bytes(&egui::Context::default(), "sample.pdf", None, crate::support::fixtures::pdf_pages(2)).unwrap();
+    });
+    list_printers(&mut h, &["Default queue", "Office duplex"]);
+    h.state_mut().two_sided_source = Some(Arc::new(|_| Some(true)));
+    let sent = record_spooler(&mut h);
+    h.open();
+    h.settle();
+    h.get_by_role_and_label(Role::ComboBox, "Printer").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::ListBoxOption, "Office duplex").click();
+    h.run_steps(3);
+    h.settle();
+    for (index, (label, edge)) in [("Long edge", spool::Duplex::LongEdge), ("Short edge", spool::Duplex::ShortEdge)].into_iter().enumerate() {
+        h.get_by_role_and_label(Role::ComboBox, "Two-sided").click();
+        h.run_steps(3);
+        h.get_by_role_and_label(Role::ListBoxOption, label).click();
+        h.run_steps(3);
+        h.get_by_role_and_label(Role::Button, "Print").click();
+        h.run_steps(3);
+        h.run_print();
+        assert!(!h.is_open());
+        {
+            let jobs = sent.lock().unwrap();
+            assert_eq!(jobs.len(), index + 1);
+            assert_eq!(jobs[index].printer.as_deref(), Some("Office duplex"));
+            assert_eq!(jobs[index].duplex, Some(edge));
+        }
+        h.open();
+        h.settle();
+        assert_eq!(h.get_by_role_and_label(Role::ComboBox, "Two-sided").value().as_deref(), Some(label));
+    }
+}
+
+#[test]
 fn cut_stack_dialog_previews_saves_and_refuses_duplex() {
     use pdfcraft_engine::print::{PageOrder, spool::Duplex};
     let mut h = harness();
