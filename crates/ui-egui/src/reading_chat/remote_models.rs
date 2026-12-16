@@ -14,6 +14,7 @@ use super::{Reply, background, compatible, picker_rows, poll};
 pub(super) struct RemoteModels {
     state: State,
     filter: String,
+    pub(super) efforts: std::collections::BTreeMap<String, Vec<String>>,
     picker_filter: String,
 }
 
@@ -21,7 +22,7 @@ pub(super) struct RemoteModels {
 enum State {
     #[default]
     Idle,
-    Loading(Receiver<Reply<Vec<String>>>),
+    Loading(Receiver<Reply<compatible::Catalog>>),
     Ready {
         ids: Vec<String>,
         expanded: bool,
@@ -109,7 +110,10 @@ impl RemoteModels {
             && let Some(result) = poll(recv)
         {
             self.state = match result {
-                Ok(ids) => State::Ready { ids, expanded: true },
+                Ok(catalog) => {
+                    self.efforts = catalog.efforts;
+                    State::Ready { ids: catalog.ids, expanded: true }
+                }
                 Err(error) => State::Failed(error),
             };
         }
@@ -335,7 +339,12 @@ mod tests {
     #[test]
     fn changing_credentials_discards_an_in_flight_list() {
         let (tx, rx) = mpsc::channel();
-        let remote = Rc::new(RefCell::new(RemoteModels { state: State::Loading(rx), filter: "old".into(), ..Default::default() }));
+        let remote = Rc::new(RefCell::new(RemoteModels {
+            state: State::Loading(rx),
+            filter: "old".into(),
+            efforts: [("shared-model-id".into(), vec!["high".into()])].into(),
+            ..Default::default()
+        }));
         let ui_models = Rc::clone(&remote);
         let mut connection = Connection::default();
         let mut ui = Fixture::new(move |ui| {
@@ -347,6 +356,7 @@ mod tests {
         ui.frame_through(vec![egui::Event::Paste("example-only".into())]);
         assert!(matches!(remote.borrow().state, State::Idle));
         assert!(remote.borrow().filter.is_empty());
-        assert!(tx.send(Ok(vec!["from-old-account".into()])).is_err());
+        assert!(remote.borrow().efforts.is_empty(), "another account can publish different levels for the same model");
+        assert!(tx.send(Ok(compatible::Catalog { ids: vec!["from-old-account".into()], ..Default::default() })).is_err());
     }
 }

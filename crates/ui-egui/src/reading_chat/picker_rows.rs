@@ -2,12 +2,12 @@ use craft::ui::{runtime::env::Env, style::rgba_color};
 use egui::{Response, Role, Sense, Stroke, StrokeKind, TextStyle, TextWrapMode, Ui, WidgetInfo, WidgetText, pos2, vec2};
 
 pub(super) fn model(ui: &mut Ui, name: &str, selected: bool) -> Response {
-    row(ui, name, Some(selected), TextWrapMode::Wrap)
+    row(ui, name, Kind::Model(selected), TextWrapMode::Wrap)
 }
 
 /// Catalogs with many entries use a fixed row height so scrolling can skip off-screen models.
 pub(super) fn model_single_line(ui: &mut Ui, name: &str, selected: bool) -> Response {
-    row(ui, name, Some(selected), TextWrapMode::Truncate)
+    row(ui, name, Kind::Model(selected), TextWrapMode::Truncate)
 }
 
 pub(super) fn single_line_height(ui: &Ui) -> f32 {
@@ -24,29 +24,43 @@ pub(super) fn catalog_scroll(ui: &Ui, salt: &'static str) -> egui::ScrollArea {
 }
 
 pub(super) fn action(ui: &mut Ui, label: &str) -> Response {
-    row(ui, label, None, TextWrapMode::Wrap)
+    row(ui, label, Kind::Action, TextWrapMode::Wrap)
 }
 
-fn row(ui: &mut Ui, label: &str, selection: Option<bool>, wrap: TextWrapMode) -> Response {
+pub(super) fn submenu(ui: &mut Ui, label: &str) -> Response {
+    row(ui, label, Kind::Submenu, TextWrapMode::Wrap)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Model(bool),
+    Submenu,
+    Action,
+}
+
+fn row(ui: &mut Ui, label: &str, kind: Kind, wrap: TextWrapMode) -> Response {
     let env = Env::of(ui);
     let tokens = &env.tokens;
     let width = ui.available_width();
     let inset = tokens.space.pad.regular;
     let mark_size = tokens.size.icon.sm;
-    let mark_space = if selection.is_some() { mark_size + tokens.space.gap.inline } else { 0.0 };
+    let mark_space = if kind != Kind::Action { mark_size + tokens.space.gap.inline } else { 0.0 };
     let text_width = (width - 2.0 * inset - mark_space).max(1.0);
     let galley = WidgetText::from(label).into_galley(ui, Some(wrap), text_width, TextStyle::Body);
     let height = single_line_height(ui);
     let height = if wrap == TextWrapMode::Wrap { height.max(galley.size().y + 2.0 * tokens.space.pad.control) } else { height };
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    response.widget_info(|| match selection {
-        Some(selected) => WidgetInfo::selected(Role::MenuItemRadio, ui.is_enabled(), selected, label),
-        None => WidgetInfo::labeled(Role::MenuItem, ui.is_enabled(), label),
+    response.widget_info(|| match kind {
+        Kind::Model(selected) => WidgetInfo::selected(Role::MenuItemRadio, ui.is_enabled(), selected, label),
+        Kind::Submenu | Kind::Action => WidgetInfo::labeled(Role::MenuItem, ui.is_enabled(), label),
     });
+    if kind == Kind::Submenu {
+        ui.ctx().accesskit_node_builder(response.id, |node| node.set_has_popup(egui::accesskit::HasPopup::Menu));
+    }
     let elided = galley.elided;
     if ui.is_rect_visible(rect) {
-        let selected = selection == Some(true);
+        let selected = kind == Kind::Model(true);
         let colors = &tokens.color;
         let radius = tokens.shape.radius.control;
         let fill = if response.is_pointer_button_down_on() {
@@ -67,7 +81,7 @@ fn row(ui: &mut Ui, label: &str, selection: Option<bool>, wrap: TextWrapMode) ->
         }
         let ink = if !ui.is_enabled() {
             colors.text.disabled
-        } else if selection.is_none() {
+        } else if kind == Kind::Action {
             colors.text.muted
         } else {
             colors.text.normal
@@ -77,10 +91,16 @@ fn row(ui: &mut Ui, label: &str, selection: Option<bool>, wrap: TextWrapMode) ->
         let x = if rtl { rect.right() - inset - galley.size().x } else { rect.left() + inset };
         let y = rect.center().y - galley.size().y * 0.5;
         painter.galley_with_override_text_color(pos2(x, y), galley, ink);
-        if selected {
+        if selected || kind == Kind::Submenu {
             let x = if rtl { rect.left() + inset } else { rect.right() - inset - mark_size };
             let point = |u: f32, v: f32| pos2(x + u * mark_size, rect.center().y + v * mark_size);
-            painter.line(vec![point(0.12, 0.0), point(0.38, 0.25), point(0.88, -0.28)], Stroke::new(tokens.stroke.medium, ink));
+            let points = if selected {
+                [point(0.12, 0.0), point(0.38, 0.25), point(0.88, -0.28)]
+            } else {
+                let (start, end) = if rtl { (0.64, 0.36) } else { (0.36, 0.64) };
+                [point(start, -0.28), point(end, 0.0), point(start, 0.28)]
+            };
+            painter.line(points.to_vec(), Stroke::new(tokens.stroke.medium, ink));
         }
     }
     if elided { response.on_hover_text(label) } else { response }

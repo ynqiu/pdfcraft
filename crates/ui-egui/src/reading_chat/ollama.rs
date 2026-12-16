@@ -1,5 +1,7 @@
 //! Blocking Ollama calls for the desktop reading panel's background workers.
 
+use std::collections::HashMap;
+use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use super::request_images;
@@ -58,7 +60,7 @@ struct ChatRequest<'a> {
     messages: Vec<WireMessage<'a>>,
     stream: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    think: Option<bool>,
+    think: Option<Think>,
     #[serde(skip_serializing_if = "Option::is_none")]
     truncate: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -70,6 +72,119 @@ struct ChatRequest<'a> {
 #[derive(Serialize)]
 struct ReadingOptions {
     num_predict: u16,
+}
+
+/// Ollama booleans and the model's named reasoning levels have different wire types.
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
+#[serde(untagged)]
+enum Think {
+    Switch(bool),
+    Level(String),
+}
+
+impl Think {
+    fn name(&self) -> &str {
+        match self {
+            Self::Switch(false) => "off",
+            Self::Switch(true) => "on",
+            Self::Level(level) => level,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct ModelInfo {
+    thinking: Option<ThinkingInfo>,
+    capabilities: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+struct ThinkingInfo {
+    values: Vec<Think>,
+}
+
+fn model_family(model: &str) -> &str {
+    model.rsplit('/').next().unwrap_or(model).split(':').next().unwrap_or_default()
+}
+
+fn qwen35(model: &str) -> bool {
+    let family = model_family(model).to_ascii_lowercase();
+    family == "qwen3.5" || family.starts_with("qwen3.5-")
+}
+
+// Older Ollama releases have no per-model thinking metadata. Only offer a fallback for known families.
+fn legacy_thinking(model: &str) -> Vec<Think> {
+    match model_family(model).to_ascii_lowercase().as_str() {
+        "gpt-oss" => ["low", "medium", "high"].map(|s| Think::Level(s.into())).into(),
+        "qwen3" | "qwen3.5" | "deepseek-r1" => vec![Think::Switch(false), Think::Switch(true)],
+        _ => vec![],
+    }
+}
+
+fn thinking_values(port: u16, model: &str) -> Vec<Think> {
+    let request = serde_json::json!({ "model": format!("{model}:local") }).to_string();
+    let info = client(MODELS_TIMEOUT)
+        .post(format!("http://127.0.0.1:{port}/api/show"))
+        .content_type("application/json")
+        .send(request.as_bytes())
+        .ok()
+        .and_then(|response| decode::<ModelInfo>(response).ok());
+    if let Some(info) = info {
+        if let Some(thinking) = info.thinking {
+            let mut values = thinking.values;
+            values.retain(|v| !v.name().is_empty() && v.name().len() <= 128 && !v.name().chars().any(char::is_control));
+            if values.iter().all(|v| *v == Think::Switch(false)) {
+                return vec![];
+            }
+            return values;
+        }
+        if info.capabilities.is_some_and(|v| !v.iter().any(|s| s == "thinking")) {
+            return vec![];
+        }
+    }
+    legacy_thinking(model)
+}
+
+enum Lookup {
+    Loading(Receiver<super::Reply<Vec<String>>>),
+    Ready(Vec<String>),
+}
+
+#[derive(Default)]
+pub(super) struct ThinkingCatalog {
+    models: HashMap<String, Lookup>,
+}
+
+impl ThinkingCatalog {
+    pub(super) fn clear(&mut self) {
+        self.models.clear();
+    }
+
+    pub(super) fn levels(&mut self, ctx: &egui::Context, model: &str) -> &[String] {
+        if model.is_empty() {
+            return &[];
+        }
+        if !self.models.contains_key(model) {
+            let selected = model.to_owned();
+            let lookup = super::background(ctx, move || Ok(thinking_values(PORT, &selected).into_iter().map(|v| v.name().to_owned()).collect()))
+                .map_or_else(|_| Lookup::Ready(vec![]), Lookup::Loading);
+            self.models.insert(model.to_owned(), lookup);
+        }
+        let Some(state) = self.models.get_mut(model) else { return &[] };
+        if let Lookup::Loading(rx) = state
+            && let Some(res) = super::poll(rx)
+        {
+            *state = Lookup::Ready(res.unwrap_or_default());
+        }
+        self.cached_levels(model)
+    }
+
+    pub(super) fn cached_levels(&self, model: &str) -> &[String] {
+        match self.models.get(model) {
+            Some(Lookup::Ready(levels)) => levels,
+            _ => &[],
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -138,11 +253,11 @@ pub(super) fn list_models() -> Result<Vec<String>, String> {
     local_models(PORT)
 }
 
-pub(super) fn chat(model: &str, messages: &[Message], images: &[&[u8]], full_document: bool) -> Result<String, String> {
-    chat_at(PORT, model, messages, images, full_document)
+pub(super) fn chat(model: &str, messages: &[Message], images: &[&[u8]], full_document: bool, effort: Option<&str>) -> Result<String, String> {
+    chat_at(PORT, model, messages, images, full_document, effort)
 }
 
-fn chat_at(port: u16, model: &str, messages: &[Message], images: &[&[u8]], full_document: bool) -> Result<String, String> {
+fn chat_at(port: u16, model: &str, messages: &[Message], images: &[&[u8]], full_document: bool, effort: Option<&str>) -> Result<String, String> {
     if messages.last().is_none_or(|m| m.role != "user") {
         return Err(tl!("Enter a question to send to Ollama.").to_string());
     }
@@ -159,18 +274,27 @@ fn chat_at(port: u16, model: &str, messages: &[Message], images: &[&[u8]], full_
     }
     // Ollama's :local source qualifier also prevents a replaced model tag from forwarding the page to the cloud.
     // Qwen3.5 otherwise spends most of a short page question generating a thinking trace.
-    let name = installed.rsplit('/').next().unwrap_or(installed).split(':').next().unwrap_or_default();
-    let qwen35 = name.eq_ignore_ascii_case("qwen3.5") || name.to_ascii_lowercase().starts_with("qwen3.5-");
+    let qwen35 = qwen35(installed);
+    let think = match effort {
+        Some(level) => Some(
+            thinking_values(port, installed)
+                .into_iter()
+                .find(|v| v.name() == level)
+                .ok_or_else(|| tl!("Choose a thinking level supported by the selected Ollama model.").to_string())?,
+        ),
+        None => qwen35.then_some(Think::Switch(false)),
+    };
+    let short_answer = qwen35 && think == Some(Think::Switch(false));
     let request = ChatRequest {
         model: format!("{installed}:local"),
         messages: wire,
         stream: false,
-        think: qwen35.then_some(false),
+        think,
         // Keep the user's configured context size. In whole-document mode, ask the server to
         // report a context overflow so a partial paper cannot look like a complete reading.
         truncate: full_document.then_some(false),
         shift: full_document.then_some(false),
-        options: qwen35.then_some(ReadingOptions { num_predict: 1024 }),
+        options: short_answer.then_some(ReadingOptions { num_predict: 1024 }),
     };
     let body = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
     let response = client(CHAT_TIMEOUT)
@@ -267,7 +391,7 @@ mod tests {
             serde_json::from_slice::<Value>(&bytes).unwrap()
         });
         let history = [Message::system("Context"), Message::user("First page?"), Message::assistant("One."), Message::user("Current page?")];
-        let result = chat_at(port, "reader", &history, &[b"PNG", b"NEW"], false);
+        let result = chat_at(port, "reader", &history, &[b"PNG", b"NEW"], false, None);
         assert_eq!(result.unwrap(), "Page two.");
         let request = server.join().unwrap();
         assert_eq!(request["model"], "reader:latest:local");
@@ -295,7 +419,7 @@ mod tests {
             let (_, body) = serve_one(&listener, "400 Bad Request", "", json!({"error": "input exceeds available context size"}));
             serde_json::from_slice::<Value>(&body).unwrap()
         });
-        let error = chat_at(port, "reader", &[Message::user("First page. Last page.")], &[], true).unwrap_err();
+        let error = chat_at(port, "reader", &[Message::user("First page. Last page.")], &[], true, None).unwrap_err();
         let request = server.join().unwrap();
         assert_eq!(request["truncate"], false);
         assert_eq!(request["shift"], false);
@@ -316,7 +440,7 @@ mod tests {
             serve_one(&listener, "200 OK", "", models);
         });
         assert_eq!(local_models(port).unwrap(), vec!["local:latest"]);
-        let err = chat_at(port, "disguised", &[Message::user("Private page")], &[], false).unwrap_err();
+        let err = chat_at(port, "disguised", &[Message::user("Private page")], &[], false, None).unwrap_err();
         assert!(err.contains("locally installed"));
         server.join().unwrap();
     }
@@ -333,8 +457,45 @@ mod tests {
             assert_eq!(wire["think"], false);
             assert_eq!(wire["options"]["num_predict"], 1024);
         });
-        let error = chat_at(port, "qwen3.5:2b", &[Message::user("Explain this page")], &[], false).unwrap_err();
+        let error = chat_at(port, "qwen3.5:2b", &[Message::user("Explain this page")], &[], false, None).unwrap_err();
         assert!(error.contains("output limit"));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn selected_models_send_their_advertised_levels_with_the_right_wire_type() {
+        for (tag, values, effort, expected) in [
+            ("qwen3.5:2b", json!([false, true]), "on", json!(true)),
+            ("gpt-oss:20b", json!(["low", "medium", "high"]), "high", json!("high")),
+            ("lab/reader:latest", json!(["quick", "deliberate"]), "deliberate", json!("deliberate")),
+        ] {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let server = thread::spawn(move || {
+                serve_one(&listener, "200 OK", "", json!({"models":[{"name":tag}]}));
+                let (route, body) = serve_one(&listener, "200 OK", "", json!({"thinking":{"values":values}}));
+                assert!(route.starts_with("POST /api/show "));
+                assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["model"], format!("{tag}:local"));
+                let (_, body) = serve_one(&listener, "200 OK", "", json!({"done":true,"message":{"role":"assistant","content":"Done."}}));
+                serde_json::from_slice::<Value>(&body).unwrap()
+            });
+            assert_eq!(chat_at(port, tag, &[Message::user("Read this")], &[], false, Some(effort)).unwrap(), "Done.");
+            let wire = server.join().unwrap();
+            assert_eq!(wire["think"], expected);
+            assert!(wire.get("options").is_none(), "an explicit thinking request must have room for its final answer");
+        }
+    }
+
+    #[test]
+    fn fresh_capabilities_prevent_a_stale_override_from_sending_the_question() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            serve_one(&listener, "200 OK", "", json!({"models":[{"name":"qwen3:instruct"}]}));
+            serve_one(&listener, "200 OK", "", json!({"thinking":{"values":[false]}}));
+        });
+        let result = chat_at(port, "qwen3:instruct", &[Message::user("Private question")], &[], false, Some("on"));
+        assert!(result.unwrap_err().contains("supported by the selected Ollama model"));
         server.join().unwrap();
     }
 
@@ -348,7 +509,7 @@ mod tests {
             let request: Value = serde_json::from_slice(&bytes).unwrap();
             assert!(request["messages"][0].get("images").is_none());
         });
-        let err = chat_at(port, "reader:tiny", &[Message::user("Question?")], &[], false).unwrap_err();
+        let err = chat_at(port, "reader:tiny", &[Message::user("Question?")], &[], false, None).unwrap_err();
         assert!(err.contains("500") && err.contains("model load failed"));
         server.join().unwrap();
     }

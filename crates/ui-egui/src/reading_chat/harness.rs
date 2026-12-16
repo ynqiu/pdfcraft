@@ -1,4 +1,5 @@
 //! Run a single reading turn with a locally installed CLI and its own authentication.
+pub(super) mod codex_catalog;
 mod opencode_default;
 mod protocol;
 use std::env;
@@ -6,7 +7,7 @@ use std::fs::{self, File};
 use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, Weak, mpsc::Receiver};
 use std::time::{Duration, Instant};
 
 use super::{Message, Reply, Service, connection, request_images};
@@ -70,18 +71,41 @@ impl Harnesses {
     }
 }
 
+#[derive(Default)]
+pub(super) struct CodexModels {
+    pub(super) models: Vec<codex_catalog::Model>,
+    pub(super) error: Option<String>,
+    asked: bool,
+    pending: Option<Receiver<Reply<Vec<codex_catalog::Model>>>>,
+}
+
+impl CodexModels {
+    pub(super) fn loading(&self) -> bool {
+        self.pending.is_some()
+    }
+}
+
 pub(super) struct Client {
     kind: Kind,
     pub(super) model: String,
     detected_model: Option<String>,
     executable: Option<PathBuf>,
     checked: bool,
+    catalog: CodexModels,
     jobs: Arc<Mutex<Jobs>>,
 }
 
 impl Client {
     fn new(kind: Kind) -> Self {
-        Self { kind, model: String::new(), detected_model: None, executable: None, checked: false, jobs: Default::default() }
+        Self {
+            kind,
+            model: String::new(),
+            detected_model: None,
+            executable: None,
+            checked: false,
+            catalog: Default::default(),
+            jobs: Default::default(),
+        }
     }
 
     pub(super) fn name(&self) -> &'static str {
@@ -136,9 +160,47 @@ impl Client {
         (self.kind == Kind::OpenCode && !provider.is_empty() && !model.is_empty()).then_some(provider)
     }
 
-    fn effective_model(&self) -> &str {
+    pub(super) fn effective_model(&self) -> &str {
         let manual = self.model.trim();
         if manual.is_empty() { self.detected_model().unwrap_or_default() } else { manual }
+    }
+
+    pub(super) fn codex_models(&mut self, ctx: &egui::Context, refresh: bool) -> &CodexModels {
+        if let Some(result) = self.catalog.pending.as_ref().and_then(super::poll) {
+            self.catalog.pending = None;
+            match result {
+                Ok(models) => {
+                    self.catalog.models = models;
+                    self.catalog.error = None;
+                }
+                Err(error) => self.catalog.error = Some(error),
+            }
+        }
+        if (!self.catalog.asked || refresh) && !self.catalog.loading() {
+            self.discover();
+            self.catalog.asked = true;
+            self.catalog.error = None;
+            match self.request().and_then(|req| super::background(ctx, move || codex_catalog::list(&req))) {
+                Ok(rx) => self.catalog.pending = Some(rx),
+                Err(error) => self.catalog.error = Some(error),
+            }
+        }
+        &self.catalog
+    }
+
+    pub(super) fn cached_catalog(&self) -> &CodexModels {
+        &self.catalog
+    }
+
+    pub(super) fn known_codex_models(&self) -> &[codex_catalog::Model] {
+        &self.catalog.models
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_codex_models(&mut self, models: Vec<codex_catalog::Model>) {
+        self.checked = true;
+        self.executable = Some(PathBuf::from("codex-fixture"));
+        self.catalog = CodexModels { asked: true, models, ..Default::default() };
     }
 
     pub(super) fn settings(&mut self, ui: &mut egui::Ui) {
@@ -159,16 +221,37 @@ impl Client {
                 tl!("Enter a built-in provider and model. To connect a provider, run opencode auth login in Terminal."),
             ),
         };
-        connection::setting(ui, label, hint, &mut self.model, 128, None);
+        if self.kind == Kind::Codex {
+            ui.label(tl!("Codex model"));
+            let selected = if self.model.trim().is_empty() { tl!("Default model") } else { self.model.trim() };
+            let response =
+                egui::ComboBox::from_id_salt("codex-settings-catalog").width(ui.available_width()).selected_text(selected).show_ui(ui, |ui| {
+                    let model = super::model_picker::codex_choices(ui, self, true);
+                    if model.is_some() {
+                        ui.close();
+                    }
+                    model
+                });
+            response.response.accessible_name(tl!("Codex model"));
+            if let Some(Some(model)) = response.inner {
+                self.model = model;
+            }
+            ui.collapsing(tl!("Enter a model ID manually"), |ui| {
+                connection::setting(ui, tl!("Model ID"), tl!("Enter the provider’s model ID"), &mut self.model, 128, None);
+            });
+        } else {
+            connection::setting(ui, label, hint, &mut self.model, 128, None);
+        }
         ui.small(info);
         if ui.small_button(tl!("Check installation")).clicked() {
             self.checked = false;
+            self.catalog.asked = false;
         }
     }
 
     pub(super) fn request(&self) -> Reply<Request> {
         let executable = self.executable.clone().ok_or_else(|| self.missing_message())?;
-        Ok(Request { kind: self.kind, executable, model: self.effective_model().to_owned(), jobs: self.jobs.clone() })
+        Ok(Request { kind: self.kind, executable, model: self.effective_model().to_owned(), effort: None, jobs: self.jobs.clone() })
     }
 }
 
@@ -222,6 +305,7 @@ pub(super) struct Request {
     kind: Kind,
     executable: PathBuf,
     model: String,
+    pub(super) effort: Option<String>,
     jobs: Arc<Mutex<Jobs>>,
 }
 
@@ -253,7 +337,7 @@ impl Request {
         // An unnamed stdin file avoids a blocked writer if an executable exits early.
         let mut stdin = tempfile::tempfile_in(dir.path()).map_err(temporary)?;
         let mut cmd = self.command(dir.path());
-        self.kind.prepare(&mut cmd, &self.model, &prompt, images, &mut stdin, &answer)?;
+        self.prepare(&mut cmd, &prompt, images, &mut stdin, &answer)?;
         stdin.rewind().map_err(temporary)?;
         cmd.stdin(Stdio::from(stdin)).stderr(Stdio::null());
         let output_limit = self.kind.output_limit();

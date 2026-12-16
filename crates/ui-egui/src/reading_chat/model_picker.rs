@@ -16,6 +16,7 @@ use super::{Conversation, DocId, PastedImage, Politeness, ReadingChat, Service, 
 pub(super) struct Picker {
     group: Group,
     request_catalog: bool,
+    focus_harness_navigation: bool,
     // Keep a manually configured CLI model available when trying its default this session.
     explicit_models: HashMap<Service, String>,
 }
@@ -26,6 +27,7 @@ enum Group {
     Ollama,
     Compatible,
     Harnesses,
+    Codex,
 }
 
 impl From<Service> for Group {
@@ -33,6 +35,7 @@ impl From<Service> for Group {
         match service {
             Service::Local => Self::Ollama,
             Service::Compatible => Self::Compatible,
+            Service::Codex => Self::Codex,
             _ => Self::Harnesses,
         }
     }
@@ -136,6 +139,7 @@ impl ReadingChat {
         if trigger.clicked() {
             self.picker.group = self.service.into();
             self.picker.request_catalog = self.service == Service::Compatible;
+            self.picker.focus_harness_navigation = self.service == Service::Codex;
         }
         let outer_width = (panel_width - 10.0).clamp(264.0, 318.0).min((trigger.ctx.content_rect().width() - 12.0).max(1.0));
         let colors = Env::of_root(&trigger.ctx).tokens.color;
@@ -199,6 +203,29 @@ impl ReadingChat {
                         }
                     }
                     Group::Harnesses => action = action.or_else(|| self.harness_choices(ui)),
+                    Group::Codex => {
+                        ui.horizontal(|ui| {
+                            let back = IconButton::new(IconId::new("arrow-left")).size(ControlSize::Sm).label(tl!("Back")).show(ui).response;
+                            if std::mem::take(&mut self.picker.focus_harness_navigation) {
+                                back.request_focus();
+                            }
+                            if back.clicked() {
+                                self.picker.group = Group::Harnesses;
+                                self.picker.focus_harness_navigation = true;
+                            }
+                            ui.strong(self.harnesses.codex.name());
+                        });
+                        let model = self.harnesses.codex.model.trim();
+                        if !model.is_empty() && !self.harnesses.codex.known_codex_models().iter().any(|entry| entry.id == model) {
+                            self.picker.explicit_models.insert(Service::Codex, model.to_owned());
+                        }
+                        let saved = self.picker.explicit_models.get(&Service::Codex).map(String::as_str);
+                        let picked = codex_choices_with_saved(ui, &mut self.harnesses.codex, self.service == Service::Codex, saved);
+                        action = action.or_else(|| picked.map(|name| Action::Pick(Service::Codex, name)));
+                    }
+                }
+                if self.picker.group == Group::from(self.service) {
+                    self.effort_menu(ui);
                 }
                 if self.conversations.get(&(id, self.service)).is_some_and(|chat| !chat.saved_drafts.is_empty()) {
                     ui.separator();
@@ -264,7 +291,7 @@ impl ReadingChat {
                     for (group, label) in
                         [(Group::Ollama, "Ollama"), (Group::Compatible, tl!("API service")), (Group::Harnesses, tl!("Local assistants"))]
                     {
-                        let selected = self.picker.group == group;
+                        let selected = self.picker.group == group || (group == Group::Harnesses && self.picker.group == Group::Codex);
                         let ink = if selected { rgba_color(colors.text.normal) } else { rgba_color(colors.text.muted) };
                         let mut tab = Button::selectable(selected, RichText::new(label).color(ink)).corner_radius(7).truncate();
                         if selected {
@@ -273,6 +300,7 @@ impl ReadingChat {
                         if ui.add_sized([tab_width, 25.0], tab).on_hover_text(label).clicked() && self.picker.group != group {
                             self.picker.group = group;
                             self.picker.request_catalog = group == Group::Compatible;
+                            self.picker.focus_harness_navigation = false;
                         }
                     }
                 });
@@ -284,6 +312,7 @@ impl ReadingChat {
             let service = match self.picker.group {
                 Group::Ollama => Service::Local,
                 Group::Compatible => Service::Compatible,
+                Group::Codex => Service::Codex,
                 Group::Harnesses if self.harnesses.get(self.service).is_some() => self.service,
                 Group::Harnesses => Service::Codex,
             };
@@ -322,6 +351,17 @@ impl ReadingChat {
             let Some(client) = self.harnesses.get(service).filter(|client| client.available()) else { continue };
             let name = client.name();
             found = true;
+            if service == Service::Codex {
+                let row = picker_rows::submenu(ui, name);
+                if std::mem::take(&mut self.picker.focus_harness_navigation) {
+                    row.request_focus();
+                }
+                if row.clicked() {
+                    self.picker.group = Group::Codex;
+                    self.picker.focus_harness_navigation = true;
+                }
+                continue;
+            }
             let active = self.service == service;
             let model = client.model.trim();
             if !model.is_empty() && client.destination().0.is_ok() {
@@ -356,6 +396,57 @@ impl ReadingChat {
     }
 }
 
+/// The settings dropdown and composer both use the same live catalog and the same model IDs.
+pub(super) fn codex_choices(ui: &mut Ui, client: &mut super::harness::Client, active: bool) -> Option<String> {
+    codex_choices_with_saved(ui, client, active, None)
+}
+
+fn codex_choices_with_saved(ui: &mut Ui, client: &mut super::harness::Client, active: bool, saved: Option<&str>) -> Option<String> {
+    let current = client.model.trim().to_owned();
+    let catalog = if ui.is_sizing_pass() || craft::ui::runtime::measure::active(ui.ctx()) {
+        client.cached_catalog()
+    } else {
+        client.codex_models(ui.ctx(), false)
+    };
+    let mut picked = None;
+    ui.push_id("codex-model-choices", |ui| {
+        picker_rows::catalog_scroll(ui, "codex-model-scroll").show(ui, |ui| {
+            if picker_rows::model(ui, tl!("Default model"), active && current.is_empty()).clicked() {
+                picked = Some(String::new());
+            }
+            let manual = (!current.is_empty()).then_some(current.as_str());
+            for id in manual.into_iter().chain(saved.filter(|id| Some(*id) != manual)) {
+                if !catalog.models.iter().any(|item| item.id == id) && picker_rows::model(ui, id, active && current == id).clicked() {
+                    picked = Some(id.to_owned());
+                }
+            }
+            for item in &catalog.models {
+                let row = picker_rows::model(ui, &item.name, active && current == item.id);
+                ui.ctx().accesskit_node_builder(row.id, |node| node.set_value(item.id.as_str()));
+                if row.on_hover_text(&item.id).clicked() {
+                    picked = Some(item.id.clone());
+                }
+            }
+        });
+    });
+    if catalog.loading() {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.weak(tl!("Fetching models…"));
+        });
+    } else {
+        if let Some(error) = &catalog.error {
+            ui.add(egui::Label::new(error.as_str()).wrap());
+        } else if catalog.models.is_empty() {
+            ui.weak(tl!("No models listed. Enter a model ID in Model settings."));
+        }
+        if picker_rows::action(ui, tl!("Refresh models")).clicked() {
+            client.codex_models(ui.ctx(), true);
+        }
+    }
+    picked
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -382,6 +473,70 @@ mod tests {
         assert!(local.right() <= remote.left() && remote.right() <= assistants.left());
         assert!(remote.y_range().contains(local.center().y) && assistants.y_range().contains(local.center().y));
         assert!(model.width() >= assistants.right() - local.left());
+    }
+
+    #[test]
+    fn codex_models_can_be_chosen_from_another_service_and_reopened_directly() {
+        use super::super::harness::{Harnesses, codex_catalog::Model};
+        use craft::ui::testing::Fixture;
+        use std::{cell::RefCell, rc::Rc};
+
+        let id = DocId(3);
+        let reading = Rc::new(RefCell::new(ReadingChat::default()));
+        {
+            let mut chat = reading.borrow_mut();
+            chat.models.asked = true;
+            chat.harnesses = Harnesses::unavailable();
+            chat.harnesses.codex.with_codex_models(vec![Model {
+                id: "example-reasoner".into(),
+                name: "Example Reasoner".into(),
+                is_default: false,
+                efforts: vec!["low".into(), "high".into()],
+                default_effort: Some("low".into()),
+            }]);
+            chat.harnesses.codex.model = "saved-custom-id".into();
+            chat.conversations.entry((id, Service::Local)).or_default().draft = "unsent question".into();
+        }
+        let panel = reading.clone();
+        let mut fixture = Fixture::new(move |ui| {
+            let mut panel = panel.borrow_mut();
+            let button = trigger(ui, panel.picker_label(), true);
+            panel.model_popup(id, &button, 330.0);
+        });
+        fixture.settle();
+        let click = |fixture: &mut Fixture, label: &str| {
+            let item = fixture.by_label(label).unwrap_or_else(|| panic!("missing {label}"));
+            fixture.click(&item);
+            fixture.settle();
+        };
+        click(&mut fixture, tl!("Switch model"));
+        click(&mut fixture, tl!("Local assistants"));
+        click(&mut fixture, tl!("Codex CLI"));
+        assert!(fixture.by_label("saved-custom-id").is_some());
+        assert!(fixture.by_label(tl!("Default model")).is_some());
+        click(&mut fixture, "Example Reasoner");
+        {
+            let chat = reading.borrow();
+            assert_eq!(chat.service, Service::Codex);
+            assert_eq!(chat.harnesses.codex.model, "example-reasoner");
+            assert_eq!(chat.conversations[&(id, Service::Codex)].draft, "unsent question");
+        }
+        click(&mut fixture, tl!("Switch model"));
+        let model = fixture.by_label("Example Reasoner").unwrap();
+        assert_eq!(fixture.tree().value_of(model.node), Some("example-reasoner"));
+        assert!(fixture.by_label("saved-custom-id").is_some());
+        click(&mut fixture, tl!("Reasoning effort"));
+        click(&mut fixture, "high");
+        assert_eq!(reading.borrow().selected_effort(), Some("high"));
+        let effort = fixture.by_label(tl!("Reasoning effort")).expect("the effort choice keeps the model menu open");
+        assert_eq!(fixture.tree().value_of(effort.node), Some("high"));
+        click(&mut fixture, tl!("Back"));
+        assert!(fixture.by_label(tl!("Codex CLI")).is_some());
+        fixture.key(egui::Key::Enter, egui::Modifiers::NONE);
+        fixture.settle();
+        assert!(fixture.by_label("Example Reasoner").is_some(), "Enter on the focused assistant reopens its model list");
+        click(&mut fixture, tl!("Default model"));
+        assert!(reading.borrow().harnesses.codex.model.is_empty());
     }
 
     #[test]

@@ -14,6 +14,7 @@ mod model_settings;
 mod ollama;
 mod paper_search;
 mod picker_rows;
+mod reasoning;
 mod remote_models;
 mod request_images;
 #[cfg(test)]
@@ -83,6 +84,7 @@ pub(crate) struct ReadingChat {
     archive_events: ArchiveEvents,
     image_jobs: std::collections::VecDeque<image_paste::Job>,
     models: Models,
+    efforts: reasoning::Preferences,
     picker: model_picker::Picker,
     memory: model_memory::ModelMemory,
     service: Service,
@@ -248,6 +250,7 @@ impl ReadingChat {
                 edits.picked_model
             }
         };
+        self.effort_control(ui);
         if picked {
             self.finish_model_settings(ui.ctx());
         }
@@ -266,6 +269,7 @@ impl ReadingChat {
 
 #[derive(Default)]
 struct Models {
+    thinking: ollama::ThinkingCatalog,
     names: Vec<String>,
     selected: String,
     user_selected: bool,
@@ -280,6 +284,7 @@ impl Models {
     }
 
     fn refresh(&mut self, ctx: &egui::Context) {
+        self.thinking.clear();
         self.asked = true;
         self.error = None;
         match background(ctx, ollama::list_models) {
@@ -834,7 +839,13 @@ fn submit(app: &mut PdfCraftApp, ctx: &egui::Context, id: DocId, source: Source,
     let snapshot = if search.is_none() && source.image { crate::reading_chat_page::snapshot(app, source.page).map(Some) } else { Ok(None) };
     let model = app.reading_chat.models.selected.clone();
     let remote = (app.reading_chat.service == Service::Compatible).then(|| app.reading_chat.remote.clone());
-    let harness = app.reading_chat.harnesses.get(app.reading_chat.service).map(harness::Client::request);
+    let effort = app.reading_chat.selected_effort().map(str::to_owned);
+    let harness = app.reading_chat.harnesses.get(app.reading_chat.service).map(|client| {
+        client.request().map(|mut request| {
+            request.effort.clone_from(&effort);
+            request
+        })
+    });
     let chat = app.reading_chat.conversations.entry(key).or_default();
     chat.set_cli_provider(app.reading_chat.harnesses.get(key.1).and_then(harness::Client::provider_id));
     let mut messages = chat.history(source.generation);
@@ -869,8 +880,8 @@ fn submit(app: &mut PdfCraftApp, ctx: &egui::Context, id: DocId, source: Source,
                 let images: Vec<&[u8]> = png.as_deref().into_iter().chain(screenshots.iter().map(AsRef::as_ref)).collect();
                 let answer = match (harness, remote) {
                     (Some(request), _) => request?.chat(&messages, &images),
-                    (_, Some(connection)) => connection.chat(&messages, &images),
-                    (None, None) => ollama::chat(&model, &messages, &images, document),
+                    (_, Some(connection)) => connection.chat(&messages, &images, effort.as_deref()),
+                    (None, None) => ollama::chat(&model, &messages, &images, document, effort.as_deref()),
                 }?;
                 Ok(match excerpt.notice {
                     Some(notice) => format!("{notice}\n\n{answer}"),

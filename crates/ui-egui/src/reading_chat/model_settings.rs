@@ -19,6 +19,7 @@ pub(super) struct ModelSettings {
     pub(super) remote_model: String,
     pub(super) local_model: String,
     pub(super) codex_model: String,
+    pub(super) efforts: super::reasoning::Preferences,
     pub(super) claude_model: String,
     pub(super) opencode_model: String,
 }
@@ -31,6 +32,7 @@ impl Default for ModelSettings {
             remote_model: String::new(),
             local_model: String::new(),
             codex_model: String::new(),
+            efforts: Default::default(),
             claude_model: String::new(),
             opencode_model: String::new(),
         }
@@ -65,6 +67,7 @@ impl ModelSettings {
             remote_model: self.remote_model.trim().to_owned(),
             local_model: self.local_model.trim().to_owned(),
             codex_model: self.codex_model.trim().to_owned(),
+            efforts: self.efforts.clone(),
             claude_model: self.claude_model.trim().to_owned(),
             opencode_model: self.opencode_model.trim().to_owned(),
         })
@@ -100,6 +103,16 @@ impl ModelSettings {
         if next.codex_model != previous.codex_model {
             merged.codex_model = next.codex_model;
         }
+        for (key, value) in &next.efforts {
+            if previous.efforts.get(key) != Some(value) {
+                merged.efforts.insert(key.clone(), value.clone());
+            }
+        }
+        for key in previous.efforts.keys() {
+            if !next.efforts.contains_key(key) {
+                merged.efforts.remove(key);
+            }
+        }
         if next.claude_model != previous.claude_model {
             merged.claude_model = next.claude_model;
         }
@@ -123,6 +136,33 @@ impl ModelSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_profiles_merge_efforts_from_open_windows_and_clear_one_model_independently() {
+        let profile = tempfile::tempdir().unwrap();
+        let dir = profile.path();
+        fs::write(dir.join(FILE), br#"{"codex_model":"first"}"#).unwrap();
+        let original = ModelSettings::read_in(dir).unwrap();
+        assert!(original.efforts.is_empty());
+        assert_eq!(original.codex_model, "first");
+
+        let mut first_window = original.clone();
+        first_window.efforts.insert("codex first".into(), "high".into());
+        first_window.save_in(dir, &original).unwrap();
+        let mut second_window = original.clone();
+        second_window.efforts.insert("codex second".into(), "low".into());
+        second_window.save_in(dir, &original).unwrap();
+
+        let reopened = ModelSettings::read_in(dir).unwrap();
+        assert_eq!(reopened.efforts.get("codex first").unwrap(), "high");
+        assert_eq!(reopened.efforts.get("codex second").unwrap(), "low");
+        let mut reset_first = first_window.clone();
+        reset_first.efforts.remove("codex first");
+        reset_first.save_in(dir, &first_window).unwrap();
+        let reopened = ModelSettings::read_in(dir).unwrap();
+        assert!(!reopened.efforts.contains_key("codex first"));
+        assert_eq!(reopened.efforts.get("codex second").unwrap(), "low");
+    }
 
     #[test]
     fn independent_windows_preserve_each_others_choices_after_reopening() {

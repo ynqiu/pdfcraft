@@ -43,6 +43,7 @@ impl ReadingChat {
         match ModelSettings::read_in(profile) {
             Ok(saved) => {
                 self.service = saved.service;
+                self.efforts.clone_from(&saved.efforts);
                 self.remote.url.clone_from(&saved.base_url);
                 self.remote.model.clone_from(&saved.remote_model);
                 self.harnesses.codex.model.clone_from(&saved.codex_model);
@@ -153,6 +154,7 @@ fn save_error() -> String {
 /// Capture only the fields the reader committed. The worker merges them into its last
 /// successful choice in submission order, including when a previous write failed.
 struct ModelChoice {
+    efforts: super::reasoning::Preferences,
     service: Service,
     model: String,
     local_model: Option<String>,
@@ -172,6 +174,7 @@ impl ModelChoice {
             _ => chat.harnesses.get(service).map_or("", |client| client.model.trim()),
         };
         Ok(Self {
+            efforts: chat.efforts.clone(),
             service,
             model: model.to_owned(),
             local_model: (chat.models.user_selected && !chat.models.selected.is_empty()).then(|| chat.models.selected.clone()),
@@ -184,6 +187,7 @@ impl ModelChoice {
     fn write(self, profile: &Path, saved: &mut SavedChoice) -> Reply<()> {
         let mut next = saved.settings.clone();
         next.service = self.service;
+        next.efforts = self.efforts;
         if let Some(local_model) = self.local_model {
             next.local_model = local_model;
         }

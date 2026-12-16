@@ -80,8 +80,8 @@ impl Connection {
         !self.model.trim().is_empty()
     }
 
-    pub(super) fn chat(&self, messages: &[ollama::Message], images: &[&[u8]]) -> Result<String, String> {
-        compatible::chat(self.url.trim(), self.key.trim(), self.model.trim(), messages, images)
+    pub(super) fn chat(&self, messages: &[ollama::Message], images: &[&[u8]], effort: Option<&str>) -> Result<String, String> {
+        compatible::chat(self.url.trim(), self.key.trim(), self.model.trim(), messages, images, effort)
     }
 }
 

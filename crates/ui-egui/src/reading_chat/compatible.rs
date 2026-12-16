@@ -1,6 +1,6 @@
 //! Non-streaming Chat Completions for a provider selected in the reading panel.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, Instant};
 
@@ -75,7 +75,7 @@ fn too_large() -> String {
     tl!("The request is too large. Use a smaller selection or omit the page image.").to_string()
 }
 
-fn request_body(model: &str, messages: &[Message], images: &[&[u8]]) -> Result<Vec<u8>, String> {
+fn request_body(model: &str, messages: &[Message], images: &[&[u8]], effort: Option<&str>) -> Result<Vec<u8>, String> {
     if model.trim().is_empty() || messages.last().is_none_or(|m| m.role != "user") {
         return Err(tl!("Enter a model name and a question.").to_string());
     }
@@ -83,6 +83,9 @@ fn request_body(model: &str, messages: &[Message], images: &[&[u8]]) -> Result<V
     let raw_len = messages.iter().fold(model.len(), |n, m| n.saturating_add(m.content.len()));
     if messages.len() > 128 || raw_len > REQUEST_LIMIT {
         return Err(too_large());
+    }
+    if effort.is_some_and(|level| !super::reasoning::valid_level(level)) {
+        return Err(tl!("Invalid reasoning effort. Choose another level in Model settings.").to_owned());
     }
     let encoded = request_images::base64(images, REQUEST_LIMIT - raw_len)?;
     let mut wire: Vec<Value> = messages.iter().map(|m| json!({"role": m.role, "content": m.content})).collect();
@@ -94,7 +97,11 @@ fn request_body(model: &str, messages: &[Message], images: &[&[u8]]) -> Result<V
         parts.extend(encoded.into_iter().map(|data| json!({"type":"image_url", "image_url":{"url":format!("data:image/png;base64,{data}")}})));
         last["content"] = Value::Array(parts);
     }
-    let bytes = serde_json::to_vec(&json!({"model":model.trim(), "messages":wire, "stream":false})).map_err(|_| too_large())?;
+    let mut body = json!({"model":model.trim(), "messages":wire, "stream":false});
+    if let Some(level) = effort {
+        body["reasoning_effort"] = json!(level);
+    }
+    let bytes = serde_json::to_vec(&body).map_err(|_| too_large())?;
     if bytes.len() > REQUEST_LIMIT {
         return Err(if images.is_empty() { too_large() } else { request_images::too_large() });
     }
@@ -168,14 +175,26 @@ fn connection_error(err: ureq::Error) -> String {
     }
 }
 
-pub(super) fn chat(base_url: &str, api_key: &str, model: &str, messages: &[Message], images: &[&[u8]]) -> Result<String, String> {
+pub(super) fn chat(
+    base_url: &str,
+    api_key: &str,
+    model: &str,
+    messages: &[Message],
+    images: &[&[u8]],
+    effort: Option<&str>,
+) -> Result<String, String> {
     let url = endpoint(base_url)?;
-    let body = request_body(model, messages, images)?;
+    let body = request_body(model, messages, images, effort)?;
     let request = agent(&url).post(url.as_str()).content_type("application/json");
     let mut response = authorize(request, api_key)?.send(body.as_slice()).map_err(connection_error)?;
     let status = response.status();
     if !status.is_success() {
-        return Err(http_error(status.as_u16()));
+        let mut message = http_error(status.as_u16());
+        if effort.is_some() && matches!(status.as_u16(), 400 | 422) {
+            message.push(' ');
+            message.push_str(tl!("If this model rejects the reasoning effort, select Default and try again."));
+        }
+        return Err(message);
     }
     let bytes = response.body_mut().with_config().limit(RESPONSE_LIMIT).read_to_vec().map_err(|_| unreadable())?;
     let completion: Completion = serde_json::from_slice(&bytes).map_err(|_| unreadable())?;
@@ -195,6 +214,70 @@ struct ModelPage {
 #[derive(Deserialize)]
 struct Model {
     id: String,
+    #[serde(default)]
+    supported_reasoning_efforts: Value,
+    #[serde(default, rename = "supportedReasoningEfforts")]
+    camel_case_efforts: Value,
+    #[serde(default)]
+    supported_parameters: Value,
+    #[serde(default)]
+    reasoning: Value,
+}
+
+impl Model {
+    /// An omitted capability is unknown. A published empty list explicitly rules out an override.
+    /// Ignore unrecognized optional metadata so it cannot hide a provider's otherwise valid model.
+    fn effort_levels(&self) -> Option<Vec<String>> {
+        let nested = self.reasoning.get("supported_efforts");
+        let mandatory = self.reasoning.get("mandatory").and_then(Value::as_bool) == Some(true);
+        for options in
+            [Some(&self.supported_reasoning_efforts), Some(&self.camel_case_efforts), nested].into_iter().flatten().filter_map(Value::as_array)
+        {
+            let mut levels = Vec::new();
+            for value in options {
+                let Some(level) =
+                    value.as_str().or_else(|| value.get("reasoningEffort").or_else(|| value.get("reasoning_effort")).and_then(Value::as_str))
+                else {
+                    continue;
+                };
+                if super::reasoning::valid_level(level) && !levels.iter().any(|known| known == level) {
+                    levels.push(level.to_owned());
+                    if levels.len() == 32 {
+                        break;
+                    }
+                }
+            }
+            if options.is_empty() || !levels.is_empty() {
+                levels.retain(|level| !mandatory || level != "none");
+                return Some(levels);
+            }
+        }
+        // OpenRouter reports null for the full gateway vocabulary. A reasoning descriptor
+        // without supported_efforts can instead describe a token budget alone.
+        if nested.is_some_and(Value::is_null) {
+            return Some(
+                ["max", "xhigh", "high", "medium", "low", "minimal", "none"]
+                    .into_iter()
+                    .filter(|&level| !mandatory || level != "none")
+                    .map(str::to_owned)
+                    .collect(),
+            );
+        }
+        if nested.is_none()
+            && self.reasoning.is_object()
+            && ["default_enabled", "mandatory", "supports_max_tokens"].iter().any(|key| self.reasoning.get(key).is_some())
+        {
+            return Some(Vec::new());
+        }
+        let params = self.supported_parameters.as_array()?;
+        (params.iter().all(Value::is_string) && !params.iter().any(|p| matches!(p.as_str(), Some("reasoning_effort" | "reasoning")))).then(Vec::new)
+    }
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Catalog {
+    pub(super) ids: Vec<String>,
+    pub(super) efforts: BTreeMap<String, Vec<String>>,
 }
 
 fn model_list_invalid() -> String {
@@ -213,12 +296,13 @@ fn model_list_url(base: &str) -> Result<Url, String> {
 
 /// Lists IDs from this provider. Optional cursor pages stay on the original endpoint, even if a
 /// provider includes a separate next-page URL. Bound total bytes, pages, IDs and elapsed time.
-pub(super) fn list_models(base_url: &str, api_key: &str) -> Result<Vec<String>, String> {
+pub(super) fn list_models(base_url: &str, api_key: &str) -> Result<Catalog, String> {
     let mut url = model_list_url(base_url)?;
     let client = agent(&url);
     let deadline = Instant::now() + Duration::from_secs(30);
     let mut remaining = RESPONSE_LIMIT;
     let mut models = BTreeSet::new();
+    let mut efforts = BTreeMap::new();
     let mut cursors = BTreeSet::new();
     for _ in 0..MAX_LIST_PAGES {
         let timeout = deadline.checked_duration_since(Instant::now()).ok_or_else(|| tl!("The provider took too long to respond.").to_string())?;
@@ -245,13 +329,16 @@ pub(super) fn list_models(base_url: &str, api_key: &str) -> Result<Vec<String>, 
             if id.is_empty() || id.chars().any(char::is_control) {
                 return Err(model_list_invalid());
             }
+            if let Some(levels) = model.effort_levels() {
+                efforts.insert(id.to_owned(), levels);
+            }
             models.insert(id.to_owned());
             if models.len() > MAX_MODELS {
                 return Err(list_limit());
             }
         }
         if !page.has_more {
-            return Ok(models.into_iter().collect());
+            return Ok(Catalog { ids: models.into_iter().collect(), efforts });
         }
         let cursor = cursor.filter(|s| !s.trim().is_empty() && s.len() <= 4096).ok_or_else(model_list_invalid)?;
         if !cursors.insert(cursor.clone()) {
@@ -349,7 +436,7 @@ mod tests {
             let second = json!({"data":[{"id":"alpha"},{"id":"vision"}]});
             [exchange(&listener, 200, "", first), exchange(&listener, 200, "", second)]
         });
-        assert_eq!(list_models(&url, "test-token").unwrap(), ["alpha", "vision", "zeta"]);
+        assert_eq!(list_models(&url, "test-token").unwrap().ids, ["alpha", "vision", "zeta"]);
         for ((headers, body), path) in task.join().unwrap().into_iter().zip(["/gateway/v1/models", "/gateway/v1/models?after=a%26b%2F1"]) {
             assert!(headers.starts_with(&format!("GET {path} ")));
             assert!(headers.to_ascii_lowercase().contains("authorization: bearer test-token\r\n"));
@@ -358,9 +445,39 @@ mod tests {
     }
 
     #[test]
+    fn optional_effort_metadata_distinguishes_a_known_list_from_an_unsupported_or_unspecified_control() {
+        let (base, task) = provider(
+            200,
+            "",
+            json!({"data":[
+                {"id":"specific","supported_reasoning_efforts":["low",{"reasoningEffort":"high"},"high"]},
+                {"id":"nested","reasoning":{"supported_efforts":["high","minimal","none"],"mandatory":true}},
+                {"id":"all","reasoning":{"supported_efforts":null,"mandatory":true}},
+                {"id":"budget-only","reasoning":{"supports_max_tokens":true}},
+                {"id":"no-effort","supported_parameters":["temperature"]},
+                {"id":"no-levels","supportedReasoningEfforts":[]},
+                {"id":"unspecified"}, {"id":"possible","supported_parameters":["reasoning"]},
+                {"id":"unrecognized","supported_reasoning_efforts":[{"future_shape":true}]}
+            ]}),
+        );
+        let catalog = list_models(&base, "").unwrap();
+        task.join().unwrap();
+        assert_eq!(catalog.efforts["specific"], ["low", "high"]);
+        assert_eq!(catalog.efforts["nested"], ["high", "minimal"]);
+        assert!(catalog.efforts["all"].iter().any(|level| level == "xhigh"));
+        assert!(!catalog.efforts["all"].iter().any(|level| level == "none"));
+        for id in ["no-effort", "no-levels", "budget-only"] {
+            assert!(catalog.efforts[id].is_empty());
+        }
+        for id in ["unspecified", "possible", "unrecognized"] {
+            assert!(catalog.ids.iter().any(|model| model == id) && !catalog.efforts.contains_key(id));
+        }
+    }
+
+    #[test]
     fn lists_no_models_without_a_key_and_reports_unavailable_lists_safely() {
         let (base, task) = provider(200, "", json!({"object":"list", "data":[]}));
-        assert!(list_models(&base, "").unwrap().is_empty());
+        assert!(list_models(&base, "").unwrap().ids.is_empty());
         assert!(!task.join().unwrap().0.to_ascii_lowercase().contains("authorization:"));
         for status in [401, 403, 404, 405, 307] {
             let (base, task) = provider(status, "Location: https://other.test/elsewhere\r\n", json!({"error":{"message":"test-token: private"}}));
@@ -379,7 +496,7 @@ mod tests {
         let (base, task) = provider(200, "", json!({"choices":[{"message":{"role":"assistant","content":"A diagram."}}]}));
         let messages =
             [Message::system("Read the page"), Message::user("First page"), Message::assistant("First answer"), Message::user("What is here?")];
-        let answer = chat(&base, "test-token", "mock-vision", &messages, &[b"PNG", b"NEW"]).unwrap();
+        let answer = chat(&base, "test-token", "mock-vision", &messages, &[b"PNG", b"NEW"], None).unwrap();
         let (headers, request) = task.join().unwrap();
         assert_eq!(answer, "A diagram.");
         assert!(headers.starts_with("POST /gateway/v1/chat/completions "));
@@ -397,17 +514,31 @@ mod tests {
     #[test]
     fn local_keyless_chat_omits_authorization_and_accepts_a_text_reply() {
         let (base, task) = provider(200, "", json!({"choices":[{"message":{"content":"本页讲了树木。"}}]}));
-        assert_eq!(chat(&base, "", "local", &[Message::user("概括本页")], &[]).unwrap(), "本页讲了树木。");
+        assert_eq!(chat(&base, "", "local", &[Message::user("概括本页")], &[], None).unwrap(), "本页讲了树木。");
         let (headers, request) = task.join().unwrap();
         assert!(!headers.to_ascii_lowercase().contains("authorization:"));
         assert_eq!(request["messages"][0]["content"], "概括本页");
     }
 
     #[test]
+    fn only_an_explicit_effort_reaches_chat_completions_and_a_rejection_keeps_provider_diagnostics_private() {
+        let (base, task) = provider(400, "", json!({"error":{"message":"private input and test-token"}}));
+        let err = chat(&base, "test-token", "effort-model", &[Message::user("private input")], &[], Some("high")).unwrap_err();
+        let (headers, explicit) = task.join().unwrap();
+        assert!(headers.starts_with("POST /gateway/v1/chat/completions "));
+        assert_eq!(explicit["reasoning_effort"], "high");
+        assert!(err.contains("400") && err.contains("Default"));
+        assert!(!err.contains("private input") && !err.contains("test-token"));
+        let (base, task) = provider(200, "", json!({"choices":[{"message":{"content":"ok"}}]}));
+        assert_eq!(chat(&base, "", "effort-model", &[Message::user("next")], &[], None).unwrap(), "ok");
+        assert!(task.join().unwrap().1.get("reasoning_effort").is_none());
+    }
+
+    #[test]
     fn redirects_and_server_diagnostics_never_reveal_request_data() {
         for (status, header) in [(401, ""), (307, "Location: http://127.0.0.1:1/other\r\n")] {
             let (base, task) = provider(status, header, json!({"error":{"message":"Authorization: Bearer test-token; PRIVATE PAGE"}}));
-            let error = chat(&base, "test-token", "mock", &[Message::user("PRIVATE PAGE")], &[]).unwrap_err();
+            let error = chat(&base, "test-token", "mock", &[Message::user("PRIVATE PAGE")], &[], None).unwrap_err();
             task.join().unwrap();
             assert!(error.contains(&status.to_string()));
             for secret in ["Authorization", "test-token", "PRIVATE PAGE"] {

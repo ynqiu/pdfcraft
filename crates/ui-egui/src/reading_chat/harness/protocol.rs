@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
 
-use super::{ANSWER_LIMIT, Reply, request_images};
+use super::{ANSWER_LIMIT, Reply, Request, request_images};
 
 const INSTRUCTIONS: &str = concat!(
     "Answer the last user message in the supplied JSON reading conversation. ",
@@ -61,102 +61,6 @@ impl Kind {
         if self == Self::Codex { ANSWER_LIMIT } else { 4 * ANSWER_LIMIT }
     }
 
-    pub(super) fn prepare(self, cmd: &mut Command, model: &str, prompt: &[u8], images: &[&[u8]], stdin: &mut File, output: &Path) -> Reply<()> {
-        let temporary = |_| tl!("Could not prepare the temporary CLI request.").to_string();
-        let cwd = output.parent().ok_or_else(|| self.failed())?;
-        if model.starts_with('-') || model.chars().any(char::is_control) || model.len() > 512 {
-            return Err(tl!("Enter a valid model ID in Model settings.").to_owned());
-        }
-        match self {
-            Self::Codex => {
-                codex(cmd);
-                cmd.arg("--output-last-message").arg(output).stdout(Stdio::null());
-            }
-            Self::Claude => {
-                // --bare disables the CLI's saved OAuth/keychain login. Instead disable automatic
-                // tools, user/project settings, skills, hooks and MCP independently of authentication.
-                cmd.args([
-                    "-p",
-                    "--input-format",
-                    "stream-json",
-                    "--output-format",
-                    "stream-json",
-                    "--verbose",
-                    "--no-session-persistence",
-                    "--tools",
-                    "",
-                    "--permission-mode",
-                    "dontAsk",
-                    "--disable-slash-commands",
-                    "--strict-mcp-config",
-                    "--mcp-config",
-                    r#"{"mcpServers":{}}"#,
-                    "--setting-sources",
-                    "",
-                    "--settings",
-                    r#"{"disableAllHooks":true,"autoMemoryEnabled":false,"enabledPlugins":{}}"#,
-                    "--system-prompt",
-                    INSTRUCTIONS,
-                ])
-                .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
-            }
-            Self::OpenCode => {
-                let Some((provider, _)) = model.split_once('/').filter(|(p, n)| !p.is_empty() && !n.is_empty()) else {
-                    return Err(tl!("Enter an OpenCode provider/model in Model settings.").into());
-                };
-                // Keep the data home for the CLI's saved account. All session rows and
-                // project configuration go into this request's private working directory.
-                let cfg = json!({
-                    "permission": {"*":"deny"},
-                    "agent": {"pdfcraft-reader": {"mode":"primary", "permission":{"*":"deny"}, "prompt":INSTRUCTIONS}},
-                    "share":"disabled", "snapshot":false, "autoupdate":false, "enabled_providers":[provider], "model":model, "small_model":model
-                });
-                cmd.args(["run", "--pure", "--format", "json", "--title", "PDF reading", "--agent", "pdfcraft-reader"])
-                    .env("XDG_CONFIG_HOME", cwd.join("config"))
-                    .env("XDG_STATE_HOME", cwd.join("state"))
-                    .env("OPENCODE_DB", cwd.join("session.sqlite"))
-                    .env("OPENCODE_CONFIG_CONTENT", cfg.to_string());
-                for key in [
-                    "OPENCODE_DISABLE_PROJECT_CONFIG",
-                    "OPENCODE_DISABLE_MODELS_FETCH",
-                    "OPENCODE_DISABLE_AUTOUPDATE",
-                    "OPENCODE_DISABLE_CLAUDE_CODE",
-                    "OPENCODE_DISABLE_EXTERNAL_SKILLS",
-                    "OPENCODE_DISABLE_LSP_DOWNLOAD",
-                ] {
-                    cmd.env(key, "1");
-                }
-            }
-        }
-        if self != Self::Codex {
-            cmd.stdout(Stdio::from(File::create(output).map_err(temporary)?));
-        }
-        if !model.is_empty() {
-            cmd.arg("--model").arg(model);
-        }
-        if self == Self::Claude {
-            let text = std::str::from_utf8(prompt).map_err(|_| self.failed())?;
-            let mut content = vec![json!({"type":"text","text":text})];
-            for data in request_images::base64(images, 24 * 1024 * 1024)? {
-                content.push(json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":data}}));
-            }
-            serde_json::to_writer(&mut *stdin, &json!({"type":"user","message":{"role":"user","content":content}})).map_err(|_| self.failed())?;
-            stdin.write_all(b"\n").map_err(temporary)?;
-        } else {
-            stdin.write_all(prompt).map_err(temporary)?;
-            for (index, bytes) in images.iter().enumerate() {
-                let path = cwd.join(format!("image-{index}.png"));
-                fs::write(&path, bytes).map_err(temporary)?;
-                cmd.arg(if self == Self::Codex { "--image" } else { "--file" }).arg(path);
-            }
-            if self == Self::Codex {
-                // End the variadic --image argument before the positional stdin marker.
-                cmd.args(["--", "-"]);
-            }
-        }
-        Ok(())
-    }
-
     pub(super) fn answer(self, raw: String) -> Reply<String> {
         if self == Self::Codex {
             return Ok(raw);
@@ -198,6 +102,131 @@ impl Kind {
     }
 }
 
+pub(super) fn valid_model_id(model: &str) -> bool {
+    !model.starts_with('-') && model.trim() == model && !model.chars().any(char::is_control) && model.len() <= 512
+}
+
+fn set_effort(cmd: &mut Command, kind: Kind, effort: &str) -> Reply<()> {
+    if !super::super::reasoning::valid_level(effort) {
+        return Err(tl!("Invalid reasoning effort. Choose another level in Model settings.").to_owned());
+    }
+    match kind {
+        Kind::Codex => {
+            cmd.args(["-c", &format!("model_reasoning_effort={}", json!(effort))]);
+        }
+        Kind::Claude => {
+            cmd.args(["--effort", effort]);
+        }
+        Kind::OpenCode => {
+            cmd.args(["--variant", effort]);
+        }
+    }
+    Ok(())
+}
+
+impl Request {
+    pub(super) fn prepare(&self, cmd: &mut Command, prompt: &[u8], images: &[&[u8]], stdin: &mut File, output: &Path) -> Reply<()> {
+        let temporary = |_| tl!("Could not prepare the temporary CLI request.").to_string();
+        let cwd = output.parent().ok_or_else(|| self.kind.failed())?;
+        let model = self.model.as_str();
+        if !valid_model_id(model) {
+            return Err(tl!("Enter a valid model ID in Model settings.").to_owned());
+        }
+        match self.kind {
+            Kind::Codex => {
+                codex(cmd);
+                cmd.arg("--output-last-message").arg(output).stdout(Stdio::null());
+            }
+            Kind::Claude => {
+                // --bare disables the CLI's saved OAuth/keychain login. Instead disable automatic
+                // tools, user/project settings, skills, hooks and MCP independently of authentication.
+                cmd.args([
+                    "-p",
+                    "--input-format",
+                    "stream-json",
+                    "--output-format",
+                    "stream-json",
+                    "--verbose",
+                    "--no-session-persistence",
+                    "--tools",
+                    "",
+                    "--permission-mode",
+                    "dontAsk",
+                    "--disable-slash-commands",
+                    "--strict-mcp-config",
+                    "--mcp-config",
+                    r#"{"mcpServers":{}}"#,
+                    "--setting-sources",
+                    "",
+                    "--settings",
+                    r#"{"disableAllHooks":true,"autoMemoryEnabled":false,"enabledPlugins":{}}"#,
+                    "--system-prompt",
+                    INSTRUCTIONS,
+                ])
+                .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
+            }
+            Kind::OpenCode => {
+                let Some((provider, _)) = model.split_once('/').filter(|(p, n)| !p.is_empty() && !n.is_empty()) else {
+                    return Err(tl!("Enter an OpenCode provider/model in Model settings.").into());
+                };
+                // Keep the data home for the CLI's saved account. All session rows and
+                // project configuration go into this request's private working directory.
+                let cfg = json!({
+                    "permission": {"*":"deny"},
+                    "agent": {"pdfcraft-reader": {"mode":"primary", "permission":{"*":"deny"}, "prompt":INSTRUCTIONS}},
+                    "share":"disabled", "snapshot":false, "autoupdate":false, "enabled_providers":[provider], "model":model, "small_model":model
+                });
+                cmd.args(["run", "--pure", "--format", "json", "--title", "PDF reading", "--agent", "pdfcraft-reader"])
+                    .env("XDG_CONFIG_HOME", cwd.join("config"))
+                    .env("XDG_STATE_HOME", cwd.join("state"))
+                    .env("OPENCODE_DB", cwd.join("session.sqlite"))
+                    .env("OPENCODE_CONFIG_CONTENT", cfg.to_string());
+                for key in [
+                    "OPENCODE_DISABLE_PROJECT_CONFIG",
+                    "OPENCODE_DISABLE_MODELS_FETCH",
+                    "OPENCODE_DISABLE_AUTOUPDATE",
+                    "OPENCODE_DISABLE_CLAUDE_CODE",
+                    "OPENCODE_DISABLE_EXTERNAL_SKILLS",
+                    "OPENCODE_DISABLE_LSP_DOWNLOAD",
+                ] {
+                    cmd.env(key, "1");
+                }
+            }
+        }
+        if self.kind != Kind::Codex {
+            cmd.stdout(Stdio::from(File::create(output).map_err(temporary)?));
+        }
+        if let Some(effort) = self.effort.as_deref() {
+            set_effort(cmd, self.kind, effort)?;
+        }
+        if !model.is_empty() {
+            cmd.arg("--model").arg(model);
+        }
+        if self.kind == Kind::Claude {
+            let text = std::str::from_utf8(prompt).map_err(|_| self.kind.failed())?;
+            let mut content = vec![json!({"type":"text","text":text})];
+            for data in request_images::base64(images, 24 * 1024 * 1024)? {
+                content.push(json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":data}}));
+            }
+            serde_json::to_writer(&mut *stdin, &json!({"type":"user","message":{"role":"user","content":content}}))
+                .map_err(|_| self.kind.failed())?;
+            stdin.write_all(b"\n").map_err(temporary)?;
+        } else {
+            stdin.write_all(prompt).map_err(temporary)?;
+            for (index, bytes) in images.iter().enumerate() {
+                let path = cwd.join(format!("image-{index}.png"));
+                fs::write(&path, bytes).map_err(temporary)?;
+                cmd.arg(if self.kind == Kind::Codex { "--image" } else { "--file" }).arg(path);
+            }
+            if self.kind == Kind::Codex {
+                // End the variadic --image argument before the positional stdin marker.
+                cmd.args(["--", "-"]);
+            }
+        }
+        Ok(())
+    }
+}
+
 fn codex(cmd: &mut Command) {
     cmd.args([
         "--no-daemon",
@@ -228,4 +257,37 @@ fn codex(cmd: &mut Command) {
         cmd.args(["-c", setting]);
     }
     cmd.args(["-c", &format!("developer_instructions={}", serde_json::Value::String(INSTRUCTIONS.to_owned()))]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reader_overrides_are_provider_specific_and_default_effort_is_left_to_the_cli() {
+        let directory = tempfile::tempdir().unwrap();
+        let output = directory.path().join("answer");
+        for (kind, flag, value) in
+            [(Kind::Codex, "-c", "model_reasoning_effort=\"high\""), (Kind::Claude, "--effort", "high"), (Kind::OpenCode, "--variant", "high")]
+        {
+            for explicit in [false, true] {
+                let mut cmd = Command::new("reader-test");
+                let request = Request {
+                    kind,
+                    model: "example/model".into(),
+                    executable: "reader-test".into(),
+                    effort: explicit.then(|| "high".into()),
+                    jobs: Default::default(),
+                };
+                let mut input = tempfile::tempfile().unwrap();
+                request.prepare(&mut cmd, b"[]", &[], &mut input, &output).unwrap();
+                let args: Vec<_> = cmd.get_args().map(|a| a.to_str().unwrap()).collect();
+                assert!(args.windows(2).any(|a| a == ["--model", "example/model"]));
+                assert_eq!(args.windows(2).any(|a| a == [flag, value]), explicit);
+                if kind == Kind::Codex {
+                    assert!(!args.iter().skip_while(|arg| **arg != "--").any(|arg| arg.starts_with("model_reasoning_effort=")));
+                }
+            }
+        }
+    }
 }
