@@ -12,7 +12,7 @@ use craft::ui::pickers::Select;
 use craft::ui::rails::{
     DrawerGroup, DrawerKind, LastUsed, RailTool, SlotId, ToolDropped, ToolRail, ToolRailOutput, ToolSlot, ToolbarDrawer, apply_toolbar_edit,
 };
-use craft::ui::runtime::env::{Env, UnitKind, with_env};
+use craft::ui::runtime::env::{Env, ToolSelectionStyle, UnitKind, with_env};
 use craft::ui::value_drag::SliderScale;
 use pdfcraft_engine::commands::{COMMANDS, command};
 use pdfcraft_engine::{Edit, Rgb};
@@ -300,6 +300,7 @@ pub(crate) fn show_header_rail(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> Opti
         |scope| {
             scope.values.set(ControlPlace::Ribbon);
             scope.values.set(RibbonLook::new(0, glyph));
+            scope.values.set(ToolSelectionStyle::Glyph { normal_percent: 125, selected_percent: 165 });
         },
         |ui| draw_rail(app, ui, &model, true),
     );

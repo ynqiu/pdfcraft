@@ -29,6 +29,7 @@ pub struct PaintUi<'a> {
     pub env: &'a Env,
     /// The ink of the component's own surface, which `draw` paints text and rules in.
     pub(crate) ink: Ink,
+    pub(crate) icon_stroke_scale: f32,
     /// How `draw` paints data colours: dimmed while the component paints its Disabled state.
     pub(crate) data: DataMode,
     pub(crate) id: Id,
@@ -64,6 +65,7 @@ impl PaintUi<'_> {
     pub fn draw(&self) -> Draw<'_> {
         Draw::new(self.ui.painter(), self.record, DrawEnv { tokens: &self.env.tokens, direction: self.env.direction, ink: self.ink })
             .text_direction(self.env.text_direction)
+            .icon_stroke_scale(self.icon_stroke_scale)
             .data(self.data)
     }
 

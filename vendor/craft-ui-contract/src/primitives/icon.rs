@@ -267,11 +267,25 @@ pub fn icon_names() -> &'static [&'static str] {
     svg_set::names()
 }
 
+/// How the icon's layers and strokes are drawn for the current control.
+#[derive(Clone, Copy)]
+pub(crate) struct IconPaint {
+    pub single_ink: bool,
+    pub on_dark: bool,
+    pub stroke_scale: f32,
+}
+
+impl Default for IconPaint {
+    fn default() -> Self {
+        Self { single_ink: false, on_dark: false, stroke_scale: 1.0 }
+    }
+}
+
 /// Paints `spec`'s glyph centred in the square of `rect`'s shorter side; `Draw::icon` adds the badge. `single_ink` paints
 /// every layer of an app icon in the one colour: the icon of a component in its disabled state. `on_dark` is whether
 /// the icon stands on a strong fill or scrim (the surface's ink is `Ink::OnDark`): its accent parts then paint in the
 /// icon's colour, since `accent.solid` would vanish on the brand fill.
-pub(crate) fn paint(painter: &Painter, tokens: &UiTokens, direction: Direction, rect: Rect, spec: &IconSpec<'_>, single_ink: bool, on_dark: bool) {
+pub(crate) fn paint(painter: &Painter, tokens: &UiTokens, direction: Direction, rect: Rect, spec: &IconSpec<'_>, paint: IconPaint) {
     let color = spec.color_in(tokens);
     let rtl = direction == Direction::Rtl;
     let side = rect.width().min(rect.height());
@@ -284,8 +298,9 @@ pub(crate) fn paint(painter: &Painter, tokens: &UiTokens, direction: Direction, 
         }
         IconSource::Glyph(glyph) => glyph.paint(painter, tokens, square, color, rtl && glyph.directional() && spec.mirror == Mirror::Auto),
         IconSource::Svg(id) => {
-            if let Some(icon) = SvgIcon::of(tokens, direction, side, id, spec.mirror) {
-                icon.paint_layers(painter, square, LayerInks::of(tokens, color, single_ink, on_dark || spec.ink == Ink::OnDark));
+            if let Some(mut icon) = SvgIcon::of(tokens, direction, side, id, spec.mirror) {
+                icon.stroke *= paint.stroke_scale;
+                icon.paint_layers(painter, square, LayerInks::of(tokens, color, paint.single_ink, paint.on_dark || spec.ink == Ink::OnDark));
             }
         }
         IconSource::Mark(badge) => super::pointer_art::paint_badge(painter, tokens, direction, square, *badge, color),

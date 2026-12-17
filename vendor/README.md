@@ -2,7 +2,7 @@
 
 ## craft-ui-contract
 
-The text field uses a local patch to display the input method's caret during composition. The runtime, icons, and fonts come from [craft-libs at `9888a58`](https://github.com/storytold/craft-libs/tree/9888a585552d872ec94734daf064f96a0a25c41e/crates/ui-contract). Keep this patch on the same revision as the other Craft dependencies. Upstream copyright, licenses and asset credits are in [craft-ui-contract](craft-ui-contract/).
+Local patches display the input method's caret during composition and let the annotation toolbar indicate selection with the icon's color and stroke weight. The runtime, icons, and fonts come from [craft-libs at `9888a58`](https://github.com/storytold/craft-libs/tree/9888a585552d872ec94734daf064f96a0a25c41e/crates/ui-contract). Keep this patch on the same revision as the other Craft dependencies. Upstream copyright, licenses and asset credits are in [craft-ui-contract](craft-ui-contract/).
 
 ## hayro
 

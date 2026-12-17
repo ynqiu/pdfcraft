@@ -12,7 +12,7 @@ use crate::contract::{
 use crate::primitives::{FaceRecord, face_id};
 use crate::runtime::access::{Politeness, SetPosition};
 use crate::runtime::commands::{self, ResolvedCommand};
-use crate::runtime::env::{AppValues, Env, Message, ThemeScope};
+use crate::runtime::env::{AppValues, Env, Message, ThemeScope, ToolSelectionStyle};
 use crate::runtime::focus;
 use crate::runtime::layout_memory::Inputs;
 use crate::runtime::memory::{MemoryStage, sub};
@@ -715,7 +715,12 @@ pub(crate) fn paint_face<C: Show>(
     stage.face = true;
     let rect = source.result.rect;
     let flow = Flow::new(rect, env.direction.is_rtl());
-    let part_state = steps::part_state(source.result, source.faded || (step1.enabled && source.enabled), source.focus);
+    let tool_style =
+        if step1.glyphs == crate::style::GlyphRole::ToolRail { env.values.get::<ToolSelectionStyle>() } else { ToolSelectionStyle::Button };
+    // A tool slot owns the roving keyboard stop; its hosted face is inert.
+    let glyph_only = matches!(tool_style, ToolSelectionStyle::Glyph { .. });
+    let focus = source.focus.or_else(|| (glyph_only && focus::focus_visible(&ctx, source.id)).then_some(true));
+    let part_state = steps::part_state(source.result, source.faded || (step1.enabled && source.enabled), focus);
     // The face reads its bound command (marked, checked, hint) as a shown component does.
     let mut core = blank_core(env.view(), &resolved, &mut stage, ctx.clone(), env.ink, source.response.clone(), step1.command.clone());
     core.face_mode = true;
@@ -733,13 +738,21 @@ pub(crate) fn paint_face<C: Show>(
     cx.core.state = state;
     cx.core.stated = true;
     cx.core.ink = steps::surface_ink(StyleView::surface(&*style), &state, env.ink);
-    steps::paint_surface(ui, env, cx.core, &*style);
+    let selected = state.flags.intersects(Flags::ON);
+    let icon_stroke_scale = match tool_style {
+        ToolSelectionStyle::Button => 1.0,
+        ToolSelectionStyle::Glyph { normal_percent, selected_percent } => f32::from(if selected { selected_percent } else { normal_percent }) / 100.0,
+    };
+    if !selected || !glyph_only {
+        steps::paint_surface(ui, env, cx.core, &*style);
+    }
     {
         let results = HashMap::new();
         let mut pui = PaintUi {
             ui: &mut *ui,
             env,
             ink: cx.core.ink,
+            icon_stroke_scale,
             // A face of an inactive part paints its data as `draw_part` does for the host.
             data: if source.result.inactive { crate::primitives::DataMode::Inactive } else { crate::primitives::DataMode::of(&state) },
             id,
@@ -759,6 +772,9 @@ pub(crate) fn paint_face<C: Show>(
             kids: None,
         };
         face.paint(&mut pui, &cx);
+    }
+    if glyph_only {
+        steps::paint_focus(ui, cx.core, &*style);
     }
     let baseline = cx.core.paint.borrow().baseline;
     if !source.reported {

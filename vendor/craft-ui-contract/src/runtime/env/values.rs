@@ -126,6 +126,28 @@ pub enum RowPressed {
     },
 }
 
+/// How tool-rail button faces indicate the active tool. Glyph-only rails retain the
+/// button's input, selected state and keyboard focus while emphasizing the stroke itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, crate::contract::MemoProps)]
+pub enum ToolSelectionStyle {
+    /// Use the theme's selected button surface and standard icon weight.
+    #[default]
+    Button,
+    /// Omit the selected surface. Stroke widths are percentages of the theme's icon stroke.
+    Glyph {
+        /// Stroke width for an unselected tool, relative to the normal icon stroke.
+        normal_percent: u16,
+        /// Stroke width for a selected tool, relative to the normal icon stroke.
+        selected_percent: u16,
+    },
+}
+
+impl EnvValue for ToolSelectionStyle {
+    fn root() -> Self {
+        Self::Button
+    }
+}
+
 /// Set by a bar for its body: its fields put `space.gap.item` between a caption and the control, a vertical divider
 /// takes a box wider than its line, a select fits its widest entry up to a field length, a rule shows only with the
 /// member after it, and a row too long for its room narrows its last units first. A layer or pane opened from the bar

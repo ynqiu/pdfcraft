@@ -264,6 +264,7 @@ pub struct Draw<'a> {
     record: &'a RefCell<PaintRecord>,
     env: DrawEnv<'a>,
     data: DataMode,
+    icon_stroke_scale: f32,
     /// The paragraph direction of text: the env's direction unless the caller sets the interface's.
     text_direction: Direction,
 }
@@ -271,7 +272,7 @@ pub struct Draw<'a> {
 impl<'a> Draw<'a> {
     #[doc(hidden)]
     pub fn new(painter: &'a Painter, record: &'a RefCell<PaintRecord>, env: DrawEnv<'a>) -> Self {
-        Draw { painter, record, env, data: DataMode::Full, text_direction: env.direction }
+        Draw { painter, record, env, data: DataMode::Full, icon_stroke_scale: 1.0, text_direction: env.direction }
     }
 
     /// The same painter with `direction` as the paragraph direction of its text, while `env.direction` stays the
@@ -284,6 +285,11 @@ impl<'a> Draw<'a> {
     /// The same painter painting data colours in `data`.
     pub(crate) fn data(mut self, data: DataMode) -> Self {
         self.data = data;
+        self
+    }
+
+    pub(crate) fn icon_stroke_scale(mut self, scale: f32) -> Self {
+        self.icon_stroke_scale = scale;
         self
     }
 
@@ -461,8 +467,11 @@ impl<'a> Draw<'a> {
                 self.env.direction,
                 rect,
                 icon,
-                self.data != DataMode::Full,
-                self.env.ink == Ink::OnDark,
+                super::icon::IconPaint {
+                    stroke_scale: self.icon_stroke_scale,
+                    single_ink: self.data != DataMode::Full,
+                    on_dark: self.env.ink == Ink::OnDark,
+                },
             ),
         }
         match icon.badge {
@@ -766,7 +775,7 @@ impl<'a> Draw<'a> {
     /// under a frozen band, a bracket cut at a lane's edge.
     pub fn clipped(&self, rect: Rect, paint: impl FnOnce(&Draw<'_>)) {
         let painter = self.painter.with_clip_rect(rect);
-        paint(&Draw { painter: &painter, record: self.record, env: self.env, data: self.data, text_direction: self.text_direction });
+        paint(&Draw { painter: &painter, ..*self });
     }
 
     /// Runs `paint` with a `Draw` whose fills, strokes, text runs, icons and pictures are all `share` as opaque as
@@ -775,7 +784,7 @@ impl<'a> Draw<'a> {
     /// clamped and a non-finite one leaves the opacity as it was.
     pub fn faded(&self, share: f32, paint: impl FnOnce(&Draw<'_>)) {
         let painter = faded_painter(self.painter, share);
-        paint(&Draw { painter: &painter, record: self.record, env: self.env, data: self.data, text_direction: self.text_direction });
+        paint(&Draw { painter: &painter, ..*self });
     }
 
     /// Paints `shape` with its stroke where [`stroke`](Self::stroke) puts it.
