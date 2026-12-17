@@ -1,7 +1,7 @@
 //! Page appearance in the document title bar.
 use craft::behavior::IconId;
 use craft::ui::buttons::IconButton;
-use craft::ui::contract::{Outcome as _, Props as _, Show as _};
+use craft::ui::contract::{Outcome as _, Show as _};
 use craft::ui::runtime::access::{Politeness, announce};
 use egui::{Event, MouseWheelSource, MouseWheelUnit, Response, Ui};
 
@@ -26,7 +26,9 @@ impl Action {
 pub(super) fn button(mode: ReadingAppearance, warmth: u8, ui: &mut Ui) -> (Response, Option<Action>) {
     let icon = if mode == ReadingAppearance::Dark { "moon" } else { "sun" };
     let hint = tl!("Scroll up for warmer paper, down for cooler paper.");
-    let response = IconButton::new(IconId::new(icon)).label(tl!("Paper colour")).show(ui).response().clone();
+    let name = tl!("Paper colour");
+    // An IconButton label doubles as an automatic tooltip; the popup owns that space while open.
+    let response = IconButton::new(IconId::new(icon)).show(ui).response().clone();
     let steps = wheel_steps(&response);
     let next = i32::from(warmth).saturating_add(steps).clamp(0, i32::from(MAX_READING_WARMTH)) as u8;
     let level = format!("{}  {}/{}", tl!("Temperature"), next, MAX_READING_WARMTH);
@@ -36,7 +38,7 @@ pub(super) fn button(mode: ReadingAppearance, warmth: u8, ui: &mut Ui) -> (Respo
         announce(ui.ctx(), level.clone(), Politeness::Polite);
         ui.ctx().request_repaint();
     }
-    let popup = egui::Popup::menu(&response).accessible_name(tl!("Paper colour")).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    let popup = egui::Popup::menu(&response).accessible_name(name).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
     let popup_open = popup
         .show(|ui| {
             ui.set_min_width(150.0);
@@ -58,6 +60,7 @@ pub(super) fn button(mode: ReadingAppearance, warmth: u8, ui: &mut Ui) -> (Respo
         })
         .is_some();
     ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_label(name);
         node.set_has_popup(egui::accesskit::HasPopup::Menu);
         node.set_expanded(popup_open);
         node.set_description(hint);
