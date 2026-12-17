@@ -5,7 +5,7 @@ use craft::keymap::CommandRef;
 use craft::menu::ThemeChoice;
 use craft::theme::ModeChoice;
 use craft::ui::buttons::{Button, CommandSearch, IconButton};
-use craft::ui::contract::{Bind, Outcome as _, Props as _, Show as _, ShowContainer as _};
+use craft::ui::contract::{Bind, Outcome as _, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::popover::DropVeil;
 use craft::ui::runtime::env::WindowKey;
@@ -125,7 +125,7 @@ fn title_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         Button::command("file.open").label(crate::commands::control_label("file.open")).icon(IconId::new("plus")).measure_in(ui, Proposal::Ideal).x;
     // Leave room for Home, the three trailing buttons, window controls and Open.
     let mut search_room = ui.ctx().content_rect().width() - 7.0 * icon_slot - open_width - 2.0 * gap;
-    let min_search_width = 4.0 * icon_slot;
+    let min_search_width = search().sizing(Sizing::Content).measure_in(ui, Proposal::Ideal).x;
     for view in app.views.iter().filter(|v| v.place() == Place::Main && !v.group.is_some_and(|id| app.group(id).is_some_and(|g| g.collapsed))) {
         if search_room < min_search_width {
             break;
@@ -143,11 +143,12 @@ fn title_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let out = TitleBar::new()
         .trailing(|ui, _| {
             if show_search {
-                // Between a full field and a single icon, let the translated placeholder elide.
-                if search_room >= min_search_width {
-                    let size = egui::vec2(search_size.x.min(search_room), search_size.y);
-                    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                    search().show_at(ui, rect);
+                // Let the title row align all three forms. A narrower field can take just
+                // the room its translated label, magnifier and keyboard shortcut need.
+                if search_room >= search_size.x {
+                    search().show(ui);
+                } else if search_room >= min_search_width {
+                    search().sizing(Sizing::Content).show(ui);
                 } else {
                     IconButton::command(IconId::new("search"), "view.palette").label(tl!("Find tools and commands")).show(ui);
                 }

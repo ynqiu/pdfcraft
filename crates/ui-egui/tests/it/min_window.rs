@@ -66,6 +66,8 @@ fn four_documents_leave_a_labeled_search_field_in_the_title_bar() {
     h.run_steps(6);
     let search = h.get_by_label("Find tools and commands").rect();
     assert!(search.width() > 3.0 * search.height(), "the top row has room for a labeled search: {search:?}");
+    let shortcuts = h.get_by_role_and_label(Role::Button, "Keyboard shortcuts").rect();
+    assert!((search.center().y - shortcuts.center().y).abs() <= 0.5, "title controls share a centre line: {search:?}, {shortcuts:?}");
     let open = h.get_by_label("Open…").rect();
     assert!(open.right() <= search.left());
     for number in 1..=4 {
