@@ -183,6 +183,37 @@ fn continuous_layout_stacks_pages_vertically() {
     assert!((a.center().x - b.center().x).abs() < 1.0, "same column");
 }
 
+#[test]
+fn scrolling_shows_the_page_and_total_in_the_reader_then_hides_them() {
+    use egui::accesskit::Role;
+    let mut h = harness_stepping(0.1, &[("layout", "continuous"), ("zoom", "250"), ("animation_effects", "off"), ("panel", "pages")]);
+    let viewport = h.state().views[0].viewport_rect();
+    let sidebar = h.get_by_label("Page 2").rect().center();
+    assert!(sidebar.x > viewport.right());
+    h.hover_at(sidebar);
+    h.event(wheel(MouseWheelUnit::Line, -1.0, TouchPhase::Move));
+    h.run_steps(2);
+    assert!(h.query_by_role_and_label(Role::Status, "Page 1 of 3").is_none(), "scrolling the sidebar leaves the reader quiet");
+
+    h.hover_at(viewport.center());
+    h.event(wheel(MouseWheelUnit::Line, -1.0, TouchPhase::Move));
+    h.run_steps(2);
+    let badge = h.get_by_role_and_label(Role::Status, "Page 1 of 3").rect();
+    assert!(viewport.contains_rect(badge) && badge.left() > viewport.center().x && badge.top() > viewport.center().y);
+
+    for _ in 0..20 {
+        h.event(wheel(MouseWheelUnit::Point, -100.0, TouchPhase::Move));
+        h.run_steps(2);
+        if h.state().views[0].current() == 1 {
+            break;
+        }
+    }
+    assert_eq!(h.state().views[0].current(), 1, "the wheel reached page 2");
+    assert!(h.query_by_role_and_label(Role::Status, "Page 2 of 3").is_some());
+    h.run_steps(35);
+    assert!(h.query_by_role_and_label(Role::Status, "Page 2 of 3").is_none(), "the indicator clears after scrolling stops");
+}
+
 /// The toggle joins page edges while preserving zoom and leaving the PDF unmodified.
 #[test]
 fn page_gaps_toggle_joins_edges_without_changing_the_document() {
@@ -1921,6 +1952,8 @@ fn the_hand_tool_pans_by_dragging() {
         h.hover_at(start - egui::vec2(0.0, 60.0 * k as f32));
         h.run_steps(1);
     }
+    let position = format!("Page {} of 3", h.state().views[0].current() + 1);
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Status, position.as_str()).is_some(), "dragging shows the reader's page position");
     h.drop_at(start - egui::vec2(0.0, 300.0));
     h.run_steps(4);
     let after = rect(&h, 0).expect("still on screen");

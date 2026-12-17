@@ -1,11 +1,11 @@
-//! The top slot: the menus, the mode strip, the document buttons and the command search.
+//! The top slot: the menus, the mode strip and the document tools.
 
 use std::borrow::Cow;
 
 use craft::behavior::{DisplayOrder, IconId, ItemSource, Proposal, SelectionChange};
 use craft::keymap::CommandRef;
 use craft::ui::bars::{Bar, BarKind};
-use craft::ui::buttons::{CommandSearch, IconButton};
+use craft::ui::buttons::IconButton;
 use craft::ui::contract::{Bind, CollectionEvent, Pad, PopupKind, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Trigger};
 use craft::ui::docking::{DockGrid, DockSizes};
 use craft::ui::layout_components::Row;
@@ -59,13 +59,9 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
             // The mode bar insets its controls by the control pad. Give the menu titles the same inset.
             Row::new().pad(Pad::Control).show(ui, |ui, _| app.menu_bar_ui(ui));
         }
-        // Keep every workspace name visible before giving room to the wide search opener. Both the
-        // translated labels and the preferred field width change with the theme's text size.
-        let search = || CommandSearch::new("view.palette", tl!("Find tools and commands"));
         let env = Env::of(ui);
         let mode_width: f32 = MODES.iter().map(|(_, label)| mode_tab(label).measure_in(ui, Proposal::Ideal).x).sum();
-        let search_button = || IconButton::command(IconId::new("search"), "view.palette").label(tl!("Find tools and commands"));
-        let button_width = search_button().measure_in(ui, Proposal::Ideal).x;
+        let button_width = IconButton::new(IconId::new("panel-right")).measure_in(ui, Proposal::Ideal).x;
         let header = crate::side_panels::top_editing_layout(app) && !hidden.window_ui && app.active_ids().is_some();
         let fields = header && !app.rail_controls_top;
         let gap = env.tokens.space.gap.row;
@@ -74,26 +70,20 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         let tools = crate::side_panels::header_toolbar(app);
         let tools_width = if tools { DockGrid::rail(crate::hotbar::rail_cells(app)).resolved(&DockSizes::of_scope(ui)).width(u16::MAX) } else { 0.0 };
         let view_width = if fields { super::view_rail::header_field_width(ui) + button_width + 3.0 * gap } else { 0.0 };
-        // The end region contains search, panel controls and the toolbar editor.
+        // The end region contains the panel controls and the toolbar editor.
         let panel_count = if header { 1 + usize::from(cfg!(not(target_arch = "wasm32"))) } else { 0 };
         let end_buttons = (panel_count + usize::from(tools)) as f32 * (button_width + gap);
         let frame = 2.0 * pad + env.tokens.space.gap.stack;
-        let compact_min = frame + mode_width + view_width + end_buttons + button_width;
+        let compact_min = frame + mode_width + view_width + end_buttons;
         let fold_tools = tools && room.width() < compact_min + tools_width + gap;
         let group_width = if fold_tools { button_width } else { tools_width };
         let required = compact_min + if tools { group_width + gap } else { 0.0 };
         let compact_modes = (header || tools) && room.width() < required;
-        let wide_search = search().measure_in(ui, Proposal::Ideal).x;
-        let compact_search = room.width() < required - button_width + wide_search;
-        let search_width = if compact_search { button_width } else { wide_search };
-
-        // The end region is anchored to the window edge. Leave enough space between tools and
-        // search to put the tools' midpoint at the window center without covering the mode tabs.
-        let end_width = search_width + end_buttons;
-        let spare = (room.width() - required + if compact_modes { mode_width - button_width } else { 0.0 } + button_width - search_width).max(0.0);
+        // Keep the midpoint of the editing tools centered without covering the mode tabs.
+        let spare = (room.width() - required + if compact_modes { mode_width - button_width } else { 0.0 }).max(0.0);
         let center = ui.ctx().content_rect().center().x;
         let to_end = if ui.layout().prefer_right_to_left() { center - room.left() } else { room.right() - center };
-        let after_tools = (to_end - pad - end_width - gap - group_width * 0.5).clamp(0.0, spare);
+        let after_tools = (to_end - pad - end_buttons - gap - group_width * 0.5).clamp(0.0, spare);
         // A tab shows its tools panel. With the panel closed, no tab is selected, so the
         // framework can select the same workspace again by pointer, keyboard, or accessibility.
         let shown = MODES.iter().position(|(mode, _)| app.left_open() && *mode == app.mode);
@@ -113,11 +103,6 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                 } else {
                     None
                 };
-                if compact_search {
-                    search_button().show(ui);
-                } else {
-                    search().show(ui);
-                }
                 if header {
                     panel_buttons(app, ui);
                 }

@@ -294,18 +294,23 @@ pub(crate) fn show_rail(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
 pub(crate) fn show_header_rail(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> Option<ToolDropped> {
     app.hotbar.normalize();
     let model = take_rail_model(app);
+    let output = with_header_tool_glyphs(ui, |ui| draw_rail(app, ui, &model, true));
+    keep_rail_model(app, model);
+    output.dropped
+}
+
+/// Toolbar actions share a neutral glyph and a heavier accent glyph for feedback.
+pub(crate) fn with_header_tool_glyphs<R>(ui: &mut egui::Ui, draw: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let glyph = Env::of(ui).tokens.size.icon.glyph_md.round() as u8;
-    let output = with_env(
+    with_env(
         ui,
         |scope| {
             scope.values.set(ControlPlace::Ribbon);
             scope.values.set(RibbonLook::new(0, glyph));
             scope.values.set(ToolSelectionStyle::Glyph { normal_percent: 125, selected_percent: 165 });
         },
-        |ui| draw_rail(app, ui, &model, true),
-    );
-    keep_rail_model(app, model);
-    output.dropped
+        draw,
+    )
 }
 
 fn draw_rail(

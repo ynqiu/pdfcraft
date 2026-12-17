@@ -1,10 +1,10 @@
 //! Window composition: the shell's title bar, mode bar, view rail, dock and page area.
 
-use craft::behavior::IconId;
+use craft::behavior::{IconId, Proposal};
 use craft::keymap::CommandRef;
 use craft::menu::ThemeChoice;
-use craft::theme::{ModeChoice, Variant};
-use craft::ui::buttons::{Button, IconButton};
+use craft::theme::ModeChoice;
+use craft::ui::buttons::{CommandSearch, IconButton};
 use craft::ui::contract::{Bind, Outcome as _, Props as _, Show as _, ShowContainer as _};
 use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::popover::DropVeil;
@@ -104,7 +104,7 @@ fn window_body(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     }
 }
 
-/// The title bar: Home, the document tabs and Open, then the community, shortcuts, theme and
+/// The title bar: Home, the document tabs and Open, then command search, shortcuts, theme and
 /// Preferences buttons. The window's caption buttons are the bar's own.
 fn title_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
@@ -115,19 +115,24 @@ fn title_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     };
     // The button names the choice it shows; a click steps to the next one.
     let theme_label = format!("{}: {theme_label}", tl!("Display theme"));
-    let embedded = app.embedded;
+    let show_search = !app.hidden_interface().toolbar;
+    let search = || CommandSearch::new("view.palette", tl!("Find tools and commands"));
+    // Reserve a share of the row for each visible document and the fixed title controls.
+    // A crowded strip gets the magnifier before search can push another document into overflow.
+    let visible_tabs =
+        app.views.iter().filter(|v| v.place() == Place::Main && !v.group.is_some_and(|id| app.group(id).is_some_and(|g| g.collapsed))).count();
+    let search_budget = ui.ctx().content_rect().width() / (visible_tabs as f32 + 3.0);
+    let wide_search = search().measure_in(ui, Proposal::Ideal).x <= search_budget;
     let paper = app.active_ids().map(|_| (app.reading_appearance(), app.reading_warmth()));
     let mut paper_action = None;
     let out = TitleBar::new()
         .trailing(|ui, _| {
-            // One click to the community, from anywhere in the app (hidden in embedded mode, #2490).
-            if !embedded {
-                Button::command("help.discord")
-                    .variant(Variant::GHOST)
-                    .label("Discord")
-                    .icon(IconId::new("messages-square"))
-                    .tooltip(tl!("Join the ArtCraft Discord"))
-                    .show(ui);
+            if show_search {
+                if wide_search {
+                    search().show(ui);
+                } else {
+                    IconButton::command(IconId::new("search"), "view.palette").label(tl!("Find tools and commands")).show(ui);
+                }
             }
             IconButton::command(IconId::new("circle-help"), "help.shortcuts").show(ui);
             let opener = if let Some((mode, warmth)) = paper {

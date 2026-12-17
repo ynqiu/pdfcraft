@@ -930,7 +930,7 @@ impl PdfCraftApp {
             let shut = blocked || self.active != Some(index);
             view.session.objects.set_input_blocked(shut);
             if shut {
-                view.left_screen();
+                view.stop_middle_scroll();
             }
             // Edit text and Add text's drags end while their input is blocked rather than wait, to
             // land wherever the pointer is once it opens again.

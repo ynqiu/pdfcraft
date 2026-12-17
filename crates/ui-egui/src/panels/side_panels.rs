@@ -1626,6 +1626,18 @@ mod tests {
             assert!(h.ctx.content_rect().contains_rect(button));
         };
         assert_beside_zoom(&h);
+        let fit_glyph = |h: &Harness<'_, PdfCraftApp>| {
+            let rect = h.get_by_role_and_label(Role::Button, "Fit to width").rect();
+            h.output()
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Mesh(m) if rect.contains_rect(m.calc_bounds()) && m.texture_id != egui::TextureId::default() => Some(m.texture_id),
+                    _ => None,
+                })
+                .expect("the fit icon draws its glyph")
+        };
+        let idle = fit_glyph(&h);
         h.get_by_role_and_label(Role::Button, "Fit to width").click();
         h.run_steps(4);
         let view = &h.state().views[0];
@@ -1633,6 +1645,11 @@ mod tests {
         let gutters = view.viewport_rect().width() - wide;
         assert_eq!(view.fit(), Fit::Width);
         assert_eq!(h.get_by_role_and_label(Role::Button, "Fit to width").accesskit_node().is_selected(), Some(true));
+        assert_ne!(fit_glyph(&h), idle, "the action briefly uses the heavier glyph");
+        h.input_mut().time = Some(h.ctx.input(|i| i.time) + 2.0);
+        h.step();
+        assert_eq!(fit_glyph(&h), idle, "the neutral glyph returns automatically");
+        assert_eq!(h.state().views[0].fit(), Fit::Width, "the feedback expires while the page stays fitted");
 
         h.set_size(egui::vec2(crate::MIN_WINDOW_SIZE[0], 800.0));
         h.run_steps(6);
@@ -1722,11 +1739,12 @@ mod tests {
             let search = h.get_by_label("Find tools and commands").rect();
             let panels = button("Side panels");
             let edit = button("Edit toolbar");
-            assert!(mode.right() <= select.left() && select.right() < ink.left() && ink.right() <= search.left());
+            assert!(mode.right() <= select.left() && select.right() < ink.left() && ink.right() <= panels.left());
+            assert!(search.bottom() <= select.top(), "command search sits in the title bar above the tools");
             #[cfg(not(target_arch = "wasm32"))]
             {
                 let assistant = button("Reading assistant");
-                assert!(search.right() <= assistant.left() && assistant.right() <= panels.left());
+                assert!(ink.right() <= assistant.left() && assistant.right() <= panels.left());
             }
             assert!(panels.right() <= edit.left() && h.ctx.content_rect().right() - edit.right() < edit.width(), "tools menu at the end");
             let midpoint = select.union(ink).center();

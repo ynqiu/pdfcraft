@@ -6,6 +6,59 @@ use craft::ui::notices::{Notice as Bar, NoticeAction, NoticeIcon, NoticeLayout};
 
 use super::{DocView, Pos2, Rect, SnapshotKind};
 
+/// Show the physical page number at the edge of this pane after the reader scrolls.
+/// Paint and publish a status node directly so the counter has no layout or pointer target.
+pub(super) fn scroll_page_count(ui: &egui::Ui, viewport: Rect, canvas: egui::Id, view: &mut DocView, count: usize, moved: bool) {
+    use craft::ui::{runtime::env::Env, style::rgba_color};
+    use egui::accesskit::{Live, Role};
+
+    const HOLD_SECONDS: f64 = 1.2;
+    let now = ui.input(|i| i.time);
+    if moved {
+        view.last_page_scroll = Some(now);
+    }
+    let Some(last) = view.last_page_scroll else { return };
+    let tokens = &Env::of(ui).tokens;
+    let fade = f64::from(tokens.motion.open.millis) / 1000.0;
+    let remaining = last + HOLD_SECONDS - now;
+    let opacity = if remaining > 0.0 {
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(remaining));
+        1.0
+    } else if -remaining < fade {
+        ui.ctx().request_repaint();
+        (1.0 + remaining / fade) as f32
+    } else {
+        view.last_page_scroll = None;
+        return;
+    };
+
+    let page = view.current().saturating_add(1).min(count).to_string();
+    let total = count.to_string();
+    let mut painter = ui.painter_at(viewport);
+    painter.multiply_opacity(opacity);
+    let ink = rgba_color(tokens.color.text.on_inverse);
+    let text = painter.layout_no_wrap(format!("{page} / {total}"), egui::FontId::proportional(tokens.typography.label.size), ink);
+    let pad = egui::vec2(tokens.space.pad.control, tokens.space.pad.chip);
+    let size = text.size() + 2.0 * pad;
+    let inset = tokens.size.icon.md + tokens.space.gap.tight;
+    let room = viewport.intersect(ui.clip_rect()).shrink(inset);
+    let rect = Rect::from_min_size(room.max - size, size);
+    if !room.contains_rect(rect) {
+        return;
+    }
+    painter.rect_filled(rect, tokens.shape.radius.control, rgba_color(tokens.color.surface.inverse));
+    painter.galley(rect.min + pad, text, ink);
+
+    let id = canvas.with("scroll-page-count");
+    ui.ctx().register_accesskit_parent(id, canvas);
+    ui.ctx().accesskit_node_builder(id, |node| {
+        node.set_role(Role::Status);
+        node.set_label(crate::i18n::fmt(tl!("Page {p} of {n}"), &[("p", &page), ("n", &total)]));
+        node.set_live(Live::Polite);
+        node.set_bounds(egui::accesskit::Rect { x0: rect.min.x.into(), y0: rect.min.y.into(), x1: rect.max.x.into(), y1: rect.max.y.into() });
+    });
+}
+
 /// Whether `p` lies in the bottom-left quadrant of `area`, where the page size shows (#1855).
 pub(super) fn in_size_hint_zone(area: Rect, p: Pos2) -> bool {
     p.x >= area.min.x && p.x < area.center().x && p.y > area.center().y && p.y <= area.max.y

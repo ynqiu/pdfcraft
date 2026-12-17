@@ -1,4 +1,4 @@
-//! The smallest window (#1913): at `MIN_WINDOW_SIZE` the mode bar keeps the menus, the modes and
+//! The smallest window (#1913): at `MIN_WINDOW_SIZE` the header keeps the menus, the modes and
 //! the command search reachable and inside the window, instead of hiding them under each other.
 
 use egui::accesskit::Role;
@@ -32,6 +32,7 @@ fn the_all_tools_heading_aligns_with_its_list_on_home() {
 #[test]
 fn the_command_search_follows_the_window_edge_on_home() {
     let mut h = harness(egui::vec2(1200.0, 800.0));
+    let mut trailing_margin: Option<f32> = None;
     for width in [1200.0, 1560.0] {
         h.set_size(egui::vec2(width, 800.0));
         h.run_steps(4);
@@ -40,8 +41,18 @@ fn the_command_search_follows_the_window_edge_on_home() {
         assert!(h.query_by_role_and_label(Role::Button, "Save").is_none() && h.query_by_role_and_label(Role::Button, "Print…").is_none());
         let panel = h.get_by_role_and_label(Role::TabPanel, "All tools").rect();
         assert!(search.bottom() <= panel.top(), "the dock clips the search: {search:?}, {panel:?}");
-        assert!((0.0..search.height()).contains(&(width - search.right())), "search stays at the end of the row at {width}: {search:?}");
+        let shortcuts = h.get_by_role_and_label(Role::Button, "Keyboard shortcuts").rect();
+        assert!(shortcuts.y_range().contains(search.center().y) && search.right() <= shortcuts.left());
+        assert!(h.query_by_role_and_label(Role::Button, "Discord").is_none());
+        let margin = width - search.right();
+        if let Some(previous) = trailing_margin {
+            assert!((margin - previous).abs() < 1.0, "the search follows the trailing title bar controls");
+        }
+        trailing_margin = Some(margin);
     }
+    h.get_by_label("Find tools and commands").click();
+    h.run_steps(3);
+    assert!(h.state().palette_open);
 }
 
 #[test]
@@ -89,10 +100,14 @@ fn the_search_opener_leaves_room_for_the_last_mode_in_a_narrow_window() {
     h.run_steps(6);
     let search = h.get_by_label("Find tools and commands").rect();
     let sign = h.get_by_role_and_label(Role::Tab, "E-Sign");
-    assert!(sign.rect().right() <= search.left(), "the search covers the end of the mode strip: {:?} {search:?}", sign.rect());
+    assert!(search.bottom() <= sign.rect().top(), "the search sits above the mode strip: {:?} {search:?}", sign.rect());
+    assert!(search.width() < 2.0 * search.height(), "search collapses to an icon at minimum width");
     sign.click();
     h.run_steps(3);
     assert_eq!(h.state().mode, pdfcraft_ui_egui::Mode::Sign);
+    h.get_by_label("Find tools and commands").click();
+    h.run_steps(3);
+    assert!(h.state().palette_open, "the compact title bar search opens the command palette");
 }
 
 fn fixture(n: usize) -> Vec<u8> {

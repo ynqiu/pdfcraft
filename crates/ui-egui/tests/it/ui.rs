@@ -1259,8 +1259,8 @@ fn tabs_shrink_to_fit_then_arrows_step_through_them_and_open_stays_in_sight() {
         }
     });
     let open = h.get_by_label("Open…").rect();
-    let discord = h.get_by_label("Discord").rect();
-    assert!(open.right() <= discord.left(), "Open {open:?} must not run under Discord {discord:?}");
+    let search = h.get_by_label("Find tools and commands").rect();
+    assert!(open.right() <= search.left(), "Open {open:?} must not run under search {search:?}");
     let mut previous_right = f32::MIN;
     for i in 0..5 {
         let tab = h.get_by_role_and_label(egui::accesskit::Role::Tab, &name(i)).rect();
@@ -1277,22 +1277,22 @@ fn tabs_shrink_to_fit_then_arrows_step_through_them_and_open_stays_in_sight() {
     let close = h.get_by_role_and_label(egui::accesskit::Role::Button, &format!("Close {}", name(4))).rect();
     let (_, _, label) = painted_text(&h).into_iter().find(|(s, ..)| s.starts_with("* Statement")).expect("the marked file name is painted");
     assert!(tab.contains(label.left_center()) && !close.contains(label.left_center()), "the star is visible clear of Close");
-    // Seven and twenty tabs: Open stays in sight left of Discord.
+    // Seven and twenty tabs: Open stays in sight left of search.
     for i in 5..7 {
         let ctx_h = h.ctx.clone();
         h.state_mut().open_bytes(&ctx_h, &name(i), None, FIXTURE.to_vec()).unwrap();
     }
     h.run_steps(6);
-    let (open, discord) = (h.get_by_label("Open…").rect(), h.get_by_label("Discord").rect());
-    assert!(open.right() <= discord.left(), "Open {open:?} stays left of Discord {discord:?} with seven tabs");
+    let (open, search) = (h.get_by_label("Open…").rect(), h.get_by_label("Find tools and commands").rect());
+    assert!(open.right() <= search.left(), "Open {open:?} stays left of search {search:?} with seven tabs");
     for i in 0..13 {
         let ctx_h = h.ctx.clone();
         h.state_mut().open_bytes(&ctx_h, &format!("more-{i:02}.pdf"), None, FIXTURE.to_vec()).unwrap();
     }
     h.run_steps(4);
     let open = h.get_by_label("Open…").rect();
-    let discord = h.get_by_label("Discord").rect();
-    assert!(open.left() > 0.0 && open.right() <= discord.left(), "Open {open:?} stays in sight left of Discord {discord:?}");
+    let search = h.get_by_label("Find tools and commands").rect();
+    assert!(open.left() > 0.0 && open.right() <= search.left(), "Open {open:?} stays in sight left of search {search:?}");
 }
 
 #[test]

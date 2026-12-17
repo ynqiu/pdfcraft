@@ -193,6 +193,8 @@ pub struct DocView {
     canvas: Option<CanvasView>,
     /// A latched or held middle-button scroll ran in the last pass (written by [`document_area_at`]).
     middle_scrolling: bool,
+    /// Time of the last scroll that moved this pane, while its page counter is visible.
+    last_page_scroll: Option<f64>,
     pub organize: bool,
     pub page_input: String,
     /// Text was typed into the page box since it last showed a page's label: while the box keeps the focus,
@@ -200,6 +202,8 @@ pub struct DocView {
     pub(crate) page_input_draft: bool,
     /// Select the replacement page label once if its editor remains focused.
     pub(crate) page_input_reselect: bool,
+    /// Deadline for visual feedback after invoking Fit to width on this document.
+    pub(crate) fit_width_feedback_until: Option<f64>,
     pub notice_dismissed: bool,
     /// The signature state whose notice bar the reader dismissed (#8637): the bar stays
     /// hidden until that state changes. Holds the key from `sign_ui::banner`.
@@ -554,10 +558,14 @@ impl DocView {
         self.middle_scrolling
     }
 
-    /// The tab is off screen: a middle-button gesture its last pass recorded has ended with it, as
-    /// production's scroll did when the active view changed.
-    pub(crate) fn left_screen(&mut self) {
+    /// An inactive pane no longer owns the middle-button gesture, but can still be visible.
+    pub(crate) fn stop_middle_scroll(&mut self) {
         self.middle_scrolling = false;
+    }
+
+    pub(crate) fn left_screen(&mut self) {
+        self.stop_middle_scroll();
+        self.last_page_scroll = None;
     }
 
     /// Whether a held middle-button pan is active, outside Linux (tests and automation).
@@ -628,10 +636,12 @@ impl DocView {
             viewport: Rect::NOTHING,
             canvas: None,
             middle_scrolling: false,
+            last_page_scroll: None,
             organize: false,
             page_input: "1".into(),
             page_input_draft: false,
             page_input_reselect: false,
+            fit_width_feedback_until: None,
             notice_dismissed: false,
             signature_dismissed: None,
             scripts_off_noted: false,
@@ -972,6 +982,8 @@ impl PageBodyCx<'_> {
 struct BodyOut {
     /// The canvas view the page view showed this pass.
     shown: Option<CanvasView>,
+    /// A selected or momentary Hand tool panned the view this pass.
+    panned: bool,
     /// The Crop tool's double-click: open Set Page Boxes on that page.
     open_boxes: bool,
     /// The Crop tool's drawn rectangle: its page and user-space rectangle, for Set Page Boxes to open seeded from.
@@ -1439,6 +1451,7 @@ fn page_before(ui: &mut egui::Ui, body: &PageBody<'_>, callbacks: &mut PageCallb
             crate::app::note_text_drag(ui.ctx());
         }
         tool_view = reply.view;
+        out.panned = reply.pan.is_some();
         if edge_pass.is_some()
             && session.select_dragged
             && let Some((step, size)) = reply.scroll.zip(pass.space.and_then(|space| space.document()))
@@ -1952,6 +1965,8 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
     // A modal over the pages blocks the canvas's keys and presses in the framework, so the view needs no gate here.
     // Scope each tab's PageView by its view key so per-canvas gestures (like middle-button autoscroll) stay tab-local.
     let mut callbacks = PageCallbacks { session, momentary, cx: &cx, out: &mut body_out, parts: None, field_arrived: false };
+    let old_offset = state.offset;
+    let turning = state.turn.is_some();
     let out = ui
         .push_id(view_key, |ui| {
             PageView::new(tl!("Pages"), &source, state, DataColor::new(source.paper()))
@@ -1996,8 +2011,11 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
     {
         view.view.current = page;
     }
-    if out.scrolled {
-        view.end_find_following();
+    let moved = (out.scrolled || body_out.panned || out.canvas.auto_scrolling || turning) && (view.view.offset != old_offset || out.current_changed);
+    if unobstructed && !presenting {
+        bars::scroll_page_count(ui, rect, out.canvas.response.id, view, info.pages.len(), moved);
+    } else {
+        view.last_page_scroll = None;
     }
     if out.toggle_white_space {
         view.view.hide_white_space = !view.view.hide_white_space;

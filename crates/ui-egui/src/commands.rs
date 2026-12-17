@@ -637,7 +637,13 @@ impl PdfCraftApp {
                             v.view.zoom = 1.0;
                         }
                         "view.zoom.page_level" => v.view.fit = Fit::Page,
-                        "view.zoom.fit_width" => v.view.fit = Fit::Width,
+                        "view.zoom.fit_width" => {
+                            v.view.fit = Fit::Width;
+                            let feedback = std::time::Duration::from_millis(650);
+                            v.fit_width_feedback_until = Some(ctx.input(|i| i.time) + feedback.as_secs_f64());
+                            ctx.request_repaint();
+                            ctx.request_repaint_after(feedback);
+                        }
                         "view.zoom.in" => v.view.zoom_step(true),
                         "view.zoom.out" => v.view.zoom_step(false),
                         "view.rotate.cw" => v.view.rotation = (v.view.rotation + 90) % 360,

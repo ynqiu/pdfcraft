@@ -9,7 +9,7 @@ use super::paint::{
 use super::surface::{SurfaceStyle, surface_style};
 use super::tokens::UiTokens;
 use crate::fonts::stack_facts;
-use crate::runtime::env::{AppValues, MotionPolicy, Scale, StyleValue};
+use crate::runtime::env::{AppValues, FieldAppearance, MotionPolicy, Scale, StyleValue};
 use crate::runtime::motion::{MotionSpec, Presence};
 use crate::runtime::pass_state;
 use craft_behavior::ControlMetrics;
@@ -433,9 +433,17 @@ impl<'a> StyleCx<'a> {
     pub fn field(&self) -> SurfaceLook {
         let mut look = self.text_well();
         let bad = self.tone(Tone::Bad);
+        let clear = self.color(Rgba::TRANSPARENT);
+        if self.env::<FieldAppearance>() == FieldAppearance::Inline {
+            look.kind = None;
+            let state = &self.tokens.color.state;
+            look.fill = Stateful::new(clear).off(States::new(clear, self.color(state.hover), self.color(state.pressed), clear));
+            if let Some(edge) = &mut look.border {
+                edge.off = States::new(clear, clear, clear, clear);
+            }
+        }
         if let Some(edge) = &mut look.border {
             edge.when.push((Flags::INVALID.into(), bad));
-            let clear = self.color(Rgba::TRANSPARENT);
             look.inner = Some(Stateful::new(clear).when(Flags::INVALID | Flags::FOCUSED, bad));
         }
         look

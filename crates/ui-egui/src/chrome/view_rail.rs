@@ -9,7 +9,9 @@ use craft::ui::buttons::{IconButton, ToggleButton};
 use craft::ui::contract::{Bind, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
 use craft::ui::display::Text;
 use craft::ui::menu::{Menu, MenuItem};
-use craft::ui::runtime::{env::Env, focus};
+use craft::ui::rails::{FlyoutButton, RailTool};
+use craft::ui::runtime::env::{Env, FieldAppearance, with_env};
+use craft::ui::runtime::focus;
 use craft::ui::text::{TextField, ZoomField, ZoomScale};
 use egui::Ui;
 
@@ -37,7 +39,13 @@ pub(super) fn header_field_width(ui: &Ui) -> f32 {
 const ZOOM_CELLS: f32 = 1.75;
 
 pub(super) fn show_header_controls(app: &mut PdfCraftApp, ui: &mut Ui) {
-    controls(app, ui, Placement::Header);
+    with_env(
+        ui,
+        |scope| {
+            scope.values.set(FieldAppearance::Inline);
+        },
+        |ui| controls(app, ui, Placement::Header),
+    );
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -147,10 +155,15 @@ fn controls(app: &mut PdfCraftApp, ui: &mut Ui, placement: Placement) {
     if let Some(edited) = field.view.committed() {
         view.apply_canvas_view(edited);
     }
-    IconButton::command(IconId::new("move-horizontal"), "view.zoom.fit_width")
-        .label(crate::commands::control_label("view.zoom.fit_width"))
-        .selected(view.fit() == crate::canvas::Fit::Width)
-        .show(ui);
+    let feedback = view.fit_width_feedback_until.is_some_and(|end| ui.input(|i| i.time) < end);
+    let command = "view.zoom.fit_width";
+    let tools = [RailTool::new(command, command)];
+    let (fit_rect, _) = ui.allocate_exact_size(egui::Vec2::splat(field_size.y), egui::Sense::hover());
+    let fit = crate::hotbar::with_header_tool_glyphs(ui, |ui| {
+        FlyoutButton::new(&tools, &command).glyphs(craft::ui::style::GlyphRole::ToolRail).selected(feedback).show_at(ui, fit_rect)
+    });
+    // Assistive technology can still query the active fit mode after the visual feedback ends.
+    ui.ctx().accesskit_node_builder(fit.response.id, |node| node.set_selected(view.fit() == crate::canvas::Fit::Width));
 
     if placement == Placement::Header {
         return;
