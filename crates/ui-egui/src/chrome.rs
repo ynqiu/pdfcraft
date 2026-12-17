@@ -4,12 +4,13 @@ use craft::behavior::{IconId, Proposal};
 use craft::keymap::CommandRef;
 use craft::menu::ThemeChoice;
 use craft::theme::ModeChoice;
-use craft::ui::buttons::{CommandSearch, IconButton};
+use craft::ui::buttons::{Button, CommandSearch, IconButton};
 use craft::ui::contract::{Bind, Outcome as _, Props as _, Show as _, ShowContainer as _};
 use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::popover::DropVeil;
 use craft::ui::runtime::env::WindowKey;
 use craft::ui::shell::{AppShell, Slot, TitleBar};
+use craft::ui::tabs::Tab;
 
 use crate::panes::Place;
 use crate::{PdfCraftApp, side_panels};
@@ -117,19 +118,36 @@ fn title_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let theme_label = format!("{}: {theme_label}", tl!("Display theme"));
     let show_search = !app.hidden_interface().toolbar;
     let search = || CommandSearch::new("view.palette", tl!("Find tools and commands"));
-    // Reserve a share of the row for each visible document and the fixed title controls.
-    // A crowded strip gets the magnifier before search can push another document into overflow.
-    let visible_tabs =
-        app.views.iter().filter(|v| v.place() == Place::Main && !v.group.is_some_and(|id| app.group(id).is_some_and(|g| g.collapsed))).count();
-    let search_budget = ui.ctx().content_rect().width() / (visible_tabs as f32 + 3.0);
-    let wide_search = search().measure_in(ui, Proposal::Ideal).x <= search_budget;
+    let search_size = search().measure_in(ui, Proposal::Ideal);
+    let gap = ui.spacing().item_spacing.x;
+    let icon_slot = IconButton::new(IconId::new(HOME_ICON)).measure_in(ui, Proposal::Ideal).x + gap;
+    let open_width =
+        Button::command("file.open").label(crate::commands::control_label("file.open")).icon(IconId::new("plus")).measure_in(ui, Proposal::Ideal).x;
+    // Leave room for Home, the three trailing buttons, window controls and Open.
+    let mut search_room = ui.ctx().content_rect().width() - 7.0 * icon_slot - open_width - 2.0 * gap;
+    let min_search_width = 4.0 * icon_slot;
+    for view in app.views.iter().filter(|v| v.place() == Place::Main && !v.group.is_some_and(|id| app.group(id).is_some_and(|g| g.collapsed))) {
+        if search_room < min_search_width {
+            break;
+        }
+        if let Some(doc) = app.session.get(view.id) {
+            let mut tab = Tab::new(doc.name.clone()).icon(IconId::new("file-text"));
+            // Long file names can elide in the strip. Reserve a readable prefix and its icons;
+            // short titles give the remaining space back to the search field.
+            let tab_width = tab.measure_in(ui, Proposal::Ideal).x.min(5.0 * icon_slot);
+            search_room -= tab_width + gap;
+        }
+    }
     let paper = app.active_ids().map(|_| (app.reading_appearance(), app.reading_warmth()));
     let mut paper_action = None;
     let out = TitleBar::new()
         .trailing(|ui, _| {
             if show_search {
-                if wide_search {
-                    search().show(ui);
+                // Between a full field and a single icon, let the translated placeholder elide.
+                if search_room >= min_search_width {
+                    let size = egui::vec2(search_size.x.min(search_room), search_size.y);
+                    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                    search().show_at(ui, rect);
                 } else {
                     IconButton::command(IconId::new("search"), "view.palette").label(tl!("Find tools and commands")).show(ui);
                 }

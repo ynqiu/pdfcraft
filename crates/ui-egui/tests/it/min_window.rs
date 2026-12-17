@@ -56,6 +56,26 @@ fn the_command_search_follows_the_window_edge_on_home() {
 }
 
 #[test]
+fn four_documents_leave_a_labeled_search_field_in_the_title_bar() {
+    let mut h = harness(egui::vec2(1380.0, 800.0));
+    let ctx = h.ctx.clone();
+    for number in 1..=4 {
+        let name = format!("Reading notes for the monthly review {number}.pdf");
+        h.state_mut().open_bytes(&ctx, &name, None, fixture(1)).unwrap();
+    }
+    h.run_steps(6);
+    let search = h.get_by_label("Find tools and commands").rect();
+    assert!(search.width() > 3.0 * search.height(), "the top row has room for a labeled search: {search:?}");
+    let open = h.get_by_label("Open…").rect();
+    assert!(open.right() <= search.left());
+    for number in 1..=4 {
+        let name = format!("Reading notes for the monthly review {number}.pdf");
+        let tab = h.get_by_role_and_label(Role::Tab, name.as_str()).rect();
+        assert!(tab.right() <= open.left() + 0.5);
+    }
+}
+
+#[test]
 fn home_separates_cards_more_than_a_heading_from_its_tools() {
     let h = harness(egui::vec2(1280.0, 800.0));
     let community = h.get_by_role_and_label(Role::Group, "Join the ArtCraft community").rect();
