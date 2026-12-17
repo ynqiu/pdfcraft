@@ -1594,17 +1594,72 @@ mod tests {
         }
     }
 
-    #[test]
-    fn editing_tools_share_the_mode_row_and_fold_when_the_window_is_narrow() {
-        use egui::accesskit::Role;
-
-        let mut h = harness(|app| {
+    fn editing_toolbar() -> Harness<'static, PdfCraftApp> {
+        harness(|app| {
             app.desktop_toolbar_layout = true;
             command(app, true, &json!({})).unwrap();
             let bytes = app.session.create_blank(300.0, 400.0, 1).unwrap();
             app.open_bytes(&egui::Context::default(), "blank.pdf", None, bytes.as_ref().clone()).unwrap();
             app.views[0].interface.hidden.menubar = true;
-        });
+        })
+    }
+
+    #[test]
+    fn keyboard_focus_and_active_annotation_tool_are_visibly_distinct() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::NodeT as _;
+
+        let mut h = editing_toolbar();
+        let hand = h.get_by_role_and_label(Role::Button, "Hand").rect();
+        // Keep the icon and any decorations centred on this button. Exclude the toolbar and page behind it.
+        let hand_ink = |h: &Harness<'_, PdfCraftApp>| {
+            h.output()
+                .shapes
+                .iter()
+                .filter(|s| {
+                    let bounds = s.shape.visual_bounding_rect();
+                    s.clip_rect.contains(hand.center()) && hand.contains(bounds.center()) && hand.expand(hand.width() / 2.0).contains_rect(bounds)
+                })
+                .map(|s| s.shape.clone())
+                .collect::<Vec<_>>()
+        };
+        h.get_by_role_and_label(Role::Button, "Select").focus();
+        h.run_steps(2);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(4);
+        let unfocused = hand_ink(&h);
+        assert!(!unfocused.is_empty(), "the unfocused Hand icon is painted");
+        h.key_press(egui::Key::ArrowRight);
+        h.run_steps(4);
+        let focused = h.get_by_role_and_label(Role::Button, "Hand");
+        assert!(focused.is_focused());
+        assert_ne!(focused.accesskit_node().is_selected(), Some(true));
+        assert_eq!(h.get_by_role_and_label(Role::Button, "Select").accesskit_node().is_selected(), Some(true));
+        assert_ne!(hand_ink(&h), unfocused, "moving focus must visibly identify the next tool before it is activated");
+
+        h.key_press(egui::Key::Enter);
+        h.run_steps(4);
+        assert_eq!(h.state().quick_tool, crate::QuickTool::Hand);
+        // Move keyboard focus away again. The active tool still has its own mark without a button-sized plate.
+        h.key_press(egui::Key::ArrowLeft);
+        h.run_steps(4);
+        assert!(h.get_by_role_and_label(Role::Button, "Select").is_focused());
+        assert_eq!(h.get_by_role_and_label(Role::Button, "Hand").accesskit_node().is_selected(), Some(true));
+        let active = hand_ink(&h);
+        assert_ne!(active, unfocused, "the selected icon remains identifiable after focus leaves");
+        assert!(
+            !active.iter().any(|s| {
+                matches!(s, egui::Shape::Rect(r) if r.rect.contains_rect(hand.shrink(hand.width() / 4.0)) && (r.fill.a() > 0 || !r.stroke.is_empty()))
+            }),
+            "a selected tool must not paint a persistent background or border"
+        );
+    }
+
+    #[test]
+    fn editing_tools_share_the_mode_row_and_fold_when_the_window_is_narrow() {
+        use egui::accesskit::Role;
+
+        let mut h = editing_toolbar();
         for panel_open in [false, true] {
             show_panel(h.state_mut(), PanelId::Bookmarks, panel_open).unwrap();
             h.run_steps(5);
