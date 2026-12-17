@@ -175,6 +175,7 @@ pub(super) struct PagePictures<'a> {
     // The page store's hold is set where its requests are, in the view's pass, so only the detail hold is a prop.
     #[prop]
     hold_detail: bool,
+    /// The last rendered detail region of each visible page, in page coordinates.
     #[prop]
     detail_regions: Option<&'a mut ShownDetails>,
     /// The description of the text under the pages.
