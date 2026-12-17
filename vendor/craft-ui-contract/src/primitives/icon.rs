@@ -299,7 +299,7 @@ pub(crate) fn paint(painter: &Painter, tokens: &UiTokens, direction: Direction, 
         IconSource::Glyph(glyph) => glyph.paint(painter, tokens, square, color, rtl && glyph.directional() && spec.mirror == Mirror::Auto),
         IconSource::Svg(id) => {
             if let Some(mut icon) = SvgIcon::of(tokens, direction, side, id, spec.mirror) {
-                icon.stroke *= paint.stroke_scale;
+                icon.stroke_scale = paint.stroke_scale;
                 icon.paint_layers(painter, square, LayerInks::of(tokens, color, paint.single_ink, paint.on_dark || spec.ink == Ink::OnDark));
             }
         }
@@ -323,6 +323,7 @@ pub(crate) struct SvgIcon {
     set: IconSet,
     mirrored: bool,
     stroke: f32,
+    stroke_scale: f32,
 }
 
 impl SvgIcon {
@@ -335,16 +336,21 @@ impl SvgIcon {
             return None;
         };
         let mirrored = direction == Direction::Rtl && svg_set::directional(entry) && mirror == Mirror::Auto;
-        Some(SvgIcon { entry, set: tokens.icons(), mirrored, stroke: stroke(tokens, side) })
+        Some(SvgIcon { entry, set: tokens.icons(), mirrored, stroke: stroke(tokens, side), stroke_scale: 1.0 })
     }
 
-    /// The image's side in pixels and its stroke in 64ths of a pixel for a square of `side` points at `ppp`: the
-    /// texture key, so requests that draw the same pixels share an entry. A document drawn with fills ignores the
-    /// stroke, so all its requests share one.
-    fn pixels(&self, side: f32, ppp: f32) -> (u32, u32) {
+    /// Pixel size and effective stroke for the texture cache. An uncalibrated app icon scales its authored
+    /// stroke widths only when the control requests emphasis. Fill-only catalog sets share their original mask.
+    fn pixels(&self, side: f32, ppp: f32) -> (u32, svg_set::RasterStroke) {
         let px = (side * ppp).round().max(1.0) as u32;
-        let stroke_px = if svg_set::entry_stroke_width(self.entry, self.set).is_some() { (self.stroke * ppp * 64.0).round() as u32 } else { 0 };
-        (px, stroke_px)
+        let stroke = if svg_set::entry_stroke_width(self.entry, self.set).is_some() {
+            svg_set::RasterStroke::Pixels64((self.stroke * self.stroke_scale * ppp * 64.0).round() as u32)
+        } else if matches!(self.entry, svg_set::Entry::App { .. }) {
+            svg_set::RasterStroke::AuthoredPercent((self.stroke_scale * 100.0).round() as u32)
+        } else {
+            svg_set::RasterStroke::AuthoredPercent(100)
+        };
+        (px, stroke)
     }
 
     /// The icon's ink layer in white for a square of `side` points at `ppp`, its alpha from the drawing.
@@ -354,8 +360,8 @@ impl SvgIcon {
 
     /// The icon's `layer` for a square of `side` points at `ppp`.
     pub(crate) fn layer(&self, side: f32, ppp: f32, layer: svg_set::Layer) -> egui::ColorImage {
-        let (px, stroke_px) = self.pixels(side, ppp);
-        svg_set::rasterise_entry(self.entry, self.set, px, stroke_px as f32 / 64.0, self.mirrored, layer)
+        let (px, stroke) = self.pixels(side, ppp);
+        svg_set::rasterise_entry(self.entry, self.set, px, stroke, self.mirrored, layer)
     }
 
     /// Paints every layer of the icon in `color` centred in `square`, on whole pixels: a one-ink silhouette (a
@@ -369,7 +375,7 @@ impl SvgIcon {
     pub(crate) fn paint_layers(&self, painter: &Painter, square: Rect, inks: LayerInks) {
         let ctx = painter.ctx();
         let ppp = ctx.pixels_per_point();
-        let (px, stroke_px) = self.pixels(square.width(), ppp);
+        let (px, stroke) = self.pixels(square.width(), ppp);
         let side = px as f32 / ppp;
         let min = (square.center() - vec2(side, side) / 2.0).round_to_pixels(ppp);
         let rect = Rect::from_min_size(min, vec2(side, side));
@@ -384,7 +390,7 @@ impl SvgIcon {
         for (layer, color) in layers.into_iter().take(count) {
             // Each layer is its own texture, so a disabled icon's one-ink fixed layer and the enabled one as drawn
             // are both kept.
-            let key = (self.entry, self.set, px, stroke_px, self.mirrored, layer);
+            let key = (self.entry, self.set, px, stroke, self.mirrored, layer);
             let drawn = || {
                 let image = self.layer(square.width(), ppp, layer);
                 (!image.pixels.iter().all(|pixel| pixel.a() == 0)).then_some(image)

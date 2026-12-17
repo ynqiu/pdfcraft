@@ -143,16 +143,28 @@ impl Layer {
     }
 }
 
+/// Stroke request carried in the texture key. Calibrated icons use a physical width and custom
+/// drawings without a calibrated stroke retain their authored proportions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum RasterStroke {
+    Pixels64(u32),
+    AuthoredPercent(u32),
+}
+
 /// The `layer` of `entry` at `px` x `px` physical pixels, in white or, for [`Layer::Fixed`], as drawn. A catalog entry
 /// has only an ink layer, drawn as [`rasterise`]; its other layers are transparent. An app entry is drawn with its
 /// set's stroke width, the layer's parts only.
-pub(crate) fn rasterise_entry(entry: Entry, set: IconSet, px: u32, stroke_px: f32, mirrored: bool, layer: Layer) -> ColorImage {
+pub(crate) fn rasterise_entry(entry: Entry, set: IconSet, px: u32, stroke: RasterStroke, mirrored: bool, layer: Layer) -> ColorImage {
+    let (width_px, authored_scale) = match stroke {
+        RasterStroke::Pixels64(px64) => (px64 as f32 / 64.0, 1.0),
+        RasterStroke::AuthoredPercent(percent) => (0.0, percent as f32 / 100.0),
+    };
     match (entry, layer) {
-        (Entry::Catalog(index), Layer::Ink) => rasterise(index, set, px, stroke_px, mirrored),
+        (Entry::Catalog(index), Layer::Ink) => rasterise(index, set, px, width_px, mirrored),
         (Entry::Catalog(_), _) => ColorImage::filled([px as usize; 2], Color32::TRANSPARENT),
         (Entry::App { set: s, icon }, layer) => {
             let (name, svg, own) = app_icon(s, icon);
-            let drawn = draw(svg, Some(layer.style_sheet()), own, px, stroke_px, mirrored);
+            let drawn = draw(svg, Some(layer.style_sheet()), own, px, width_px, authored_scale, mirrored);
             image(drawn, px, layer == Layer::Fixed, || format!("app icon {name}"))
         }
     }
@@ -180,20 +192,28 @@ fn image(drawn: Result<tiny_skia::Pixmap, String>, px: u32, as_drawn: bool, labe
 /// A document drawn with strokes is drawn `stroke_px` physical pixels wide, one drawn with fills as drawn. `mirrored`
 /// flips the drawing horizontally. A document that fails to parse gives a transparent image and a log line.
 pub(crate) fn rasterise(index: usize, set: IconSet, px: u32, stroke_px: f32, mirrored: bool) -> ColorImage {
-    let drawn = draw(svg(index, set), None, stroke_width(index, set), px, stroke_px, mirrored);
+    let drawn = draw(svg(index, set), None, stroke_width(index, set), px, stroke_px, 1.0, mirrored);
     image(drawn, px, false, || format!("icon {} in {}", NAMES[index], set.id()))
 }
 
 /// `svg` under `style_sheet` (one class set, see [`Layer`]); `own` is the document's own stroke width in view-box
-/// units; a document without one is drawn as it is.
-fn draw(svg: &[u8], style_sheet: Option<&str>, own: Option<f32>, px: u32, stroke_px: f32, mirrored: bool) -> Result<tiny_skia::Pixmap, String> {
+/// units. A document without one uses the requested scale of its authored stroke widths.
+fn draw(
+    svg: &[u8],
+    style_sheet: Option<&str>,
+    own: Option<f32>,
+    px: u32,
+    stroke_px: f32,
+    authored_scale: f32,
+    mirrored: bool,
+) -> Result<tiny_skia::Pixmap, String> {
     let mut tree = svg_tree::parse_styled(svg, style_sheet)?;
     let view = tree.size();
-    if let Some(own) = own {
-        // Every `stroke-width` scales by the same factor, so a set's thinner details stay thinner.
-        let units = stroke_px * view.width() / px as f32;
+    let factor = own.map_or(authored_scale, |own| stroke_px * view.width() / (px as f32 * own));
+    if factor != 1.0 {
+        // Every stroke scales by the same factor, retaining the drawing's thinner details and fills.
         let text = std::str::from_utf8(svg).map_err(|e| e.to_string())?;
-        tree = svg_tree::parse_styled(scale_stroke_widths(text, units / own).as_bytes(), style_sheet)?;
+        tree = svg_tree::parse_styled(scale_stroke_widths(text, factor).as_bytes(), style_sheet)?;
     }
     let (sx, sy) = (px as f32 / view.width(), px as f32 / view.height());
     let transform =
