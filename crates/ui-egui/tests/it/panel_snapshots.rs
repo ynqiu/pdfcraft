@@ -577,11 +577,20 @@ mod reading_layout {
         let visible = panel.intersect(h.ctx.viewport_rect());
         let question = h.get_by_role_and_label(Role::MultilineTextInput, tr(lang, "Question")).rect();
         let send = h.get_by_role_and_label(Role::Button, tr(lang, "Send"));
-        for (name, rect) in [("Question", question), ("Send", send.rect())] {
+        let controls = [
+            ("Question", question),
+            ("Full document", h.get_by_role_and_label(Role::CheckBox, tr(lang, "Full document")).rect()),
+            ("Concise", h.get_by_role_and_label(Role::CheckBox, tr(lang, "Concise")).rect()),
+            ("Switch model", h.get_by_role_and_label(Role::Button, tr(lang, "Switch model")).rect()),
+            ("Send", send.rect()),
+        ];
+        for (i, (name, rect)) in controls.iter().copied().enumerate() {
             assert!(rect.is_positive() && visible.contains_rect(rect), "{name} at {rect:?} must fit in the visible dock {visible:?}");
+            for (other, bounds) in &controls[..i] {
+                assert!(!rect.intersects(*bounds), "{name} at {rect:?} overlaps {other} at {bounds:?}");
+            }
         }
         assert!(!send.accesskit_node().is_disabled(), "the configured model and nonempty question enable Send");
-        assert!(!question.intersects(send.rect()), "the send button overlaps the input");
         question
     }
 

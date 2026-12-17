@@ -100,7 +100,7 @@ impl Composer<'_> {
         }
         let edit = question_field(editor, &mut chat.draft, self.doc, self.service, self.epoch, focus, completed.is_some());
         let submit = editor
-            .horizontal(|ui| {
+            .horizontal_wrapped(|ui| {
                 let search = slash::search_query(&chat.draft);
                 if search.is_none() {
                     let mut full_document = !chat.page_only;
@@ -116,10 +116,19 @@ impl Composer<'_> {
                     if !ui.is_sizing_pass() && scope.changed() {
                         chat.page_only = !full_document;
                     }
+                    let label = tl!("Concise");
+                    if ui.available_size_before_wrap().x < super::picker_rows::checkbox_width(ui, label) {
+                        ui.end_row();
+                    }
                     ui.push_id("reading-concise", |ui| {
-                        super::picker_rows::checkbox(ui, concise, tl!("Concise"))
+                        super::picker_rows::checkbox(ui, concise, label)
                             .on_hover_text(tl!("Lead with the answer and include only essential supporting detail."));
                     });
+                    // Reserve a readable model label beside Send, including at larger chat text sizes.
+                    let action_width = SEND_SIZE + super::model_picker::minimum_trigger_width(ui) + ui.spacing().item_spacing.x;
+                    if ui.available_size_before_wrap().x < action_width {
+                        ui.end_row();
+                    }
                 }
                 let can_answer = match search {
                     Some(query) => !query.is_empty() && chat.images.is_empty(),
@@ -179,12 +188,14 @@ impl Composer<'_> {
     }
 }
 
+const SEND_SIZE: f32 = 30.0;
+
 /// Keep the send control square even when the platform gives text buttons a larger intrinsic width.
 fn send_button(ui: &mut Ui, ready: bool) -> bool {
     let env = Env::of(ui);
     let colors = &env.tokens.color;
     let fill = rgba_color(if ready { colors.accent.strong } else { colors.state.disabled_fill });
-    let button = Button::new(()).min_size(vec2(30.0, 30.0)).fill(fill).stroke(Stroke::NONE).corner_radius(15);
+    let button = Button::new(()).min_size(vec2(SEND_SIZE, SEND_SIZE)).fill(fill).stroke(Stroke::NONE).corner_radius(15);
     let response = ui.add_enabled(ready, button).accessible_name(tl!("Send"));
     let center = response.rect.center();
     let color = rgba_color(if ready { colors.text.on_strong } else { colors.text.disabled });

@@ -195,6 +195,70 @@ fn reading_presets_follow_appearance_and_do_not_change_the_interface_theme() {
 }
 
 #[test]
+fn the_title_bar_wheel_changes_paper_without_scrolling_or_switching_the_interface_theme() {
+    use egui::MouseWheelSource::{Momentum, Trackpad, Wheel};
+    use egui::MouseWheelUnit::{Line, Point};
+    use egui::accesskit::Role;
+
+    let mut h = Harness::builder().with_size(egui::vec2(1200.0, 720.0)).build_eframe(|cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let mut app = crate::control::new_app();
+        app.set_option(&cc.egui_ctx, "language", "en").unwrap();
+        app.open_bytes(&cc.egui_ctx, "sample.pdf", None, crate::support::fixtures::pdf_pages(6)).unwrap();
+        app.set_option(&cc.egui_ctx, "zoom", "100").unwrap();
+        app
+    });
+    h.run_steps(5);
+    let theme = h.state().theme_preference;
+    let page = h.state().views[0].page_screen_rect(0).expect("page on screen");
+    let button = h.get_by_role_and_label(Role::Button, "Paper colour").rect().center();
+    let level = |h: &Harness<'_, PdfCraftApp>| h.get_by_role_and_label(Role::Button, "Paper colour").value().unwrap();
+    let wheel = |h: &mut Harness<'_, PdfCraftApp>, unit, source, dy| {
+        h.event(egui::Event::MouseWheel {
+            unit,
+            source,
+            delta: egui::vec2(0.0, dy),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.run_steps(2);
+    };
+    h.hover_at(button);
+    h.run_steps(2);
+    let original = level(&h);
+    // macOS can deliver a physical notch as a large pixel delta. It still means one step.
+    wheel(&mut h, Point, Wheel, 72.0);
+    let first = level(&h);
+    assert_ne!(first, original);
+    wheel(&mut h, Line, Wheel, -1.0);
+    assert_eq!(level(&h), original);
+
+    wheel(&mut h, Point, Trackpad, 4.0);
+    assert_eq!(level(&h), original, "a small finger motion must accumulate");
+    for _ in 0..9 {
+        wheel(&mut h, Point, Trackpad, 4.0);
+    }
+    assert_eq!(level(&h), first);
+    wheel(&mut h, Point, Momentum, 100.0);
+    assert_eq!(level(&h), first, "trackpad inertia must not add warmth");
+    assert_eq!(h.state().views[0].page_screen_rect(0), Some(page));
+
+    h.get_by_role_and_label(Role::Button, "Paper colour").click();
+    h.run_steps(3);
+    h.get_by_label("Dark paper").click();
+    h.run_steps(3);
+    assert_eq!(h.state().settings_snapshot().view.reading_appearance, Some(pdfcraft_ui_egui::ReadingAppearance::Dark));
+    assert_eq!(h.state().theme_preference, theme);
+    h.hover_at(page.center());
+    h.run_steps(2);
+    let dark = level(&h);
+    wheel(&mut h, Line, Wheel, -2.0);
+    h.run_steps(8);
+    assert!(h.state().views[0].page_screen_rect(0).unwrap().top() < page.top(), "the canvas still scrolls");
+    assert_eq!(level(&h), dark);
+}
+
+#[test]
 fn reading_colours_seed_on_open() {
     let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(|cc| {
         crate::support::install_runtime(&cc.egui_ctx);

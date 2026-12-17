@@ -82,13 +82,19 @@ impl Conversation {
     }
 }
 
+const TRIGGER_PADDING: f32 = 30.0;
+
+pub(super) fn minimum_trigger_width(ui: &Ui) -> f32 {
+    TRIGGER_PADDING + 3.0 * egui::TextStyle::Button.resolve(ui.style()).size
+}
+
 pub(super) fn trigger(ui: &mut Ui, model: &str, enabled: bool) -> Response {
     let colors = Env::of(ui).tokens.color;
     let font = egui::TextStyle::Button.resolve(ui.style());
     let mut job = egui::text::LayoutJob::simple_singleline(model.into(), font, egui::Color32::PLACEHOLDER);
-    job.wrap = egui::text::TextWrapping::truncate_at_width((ui.available_width().min(192.0) - 30.0).max(1.0));
+    job.wrap = egui::text::TextWrapping::truncate_at_width((ui.available_width().min(192.0) - TRIGGER_PADDING).max(1.0));
     let galley = ui.painter().layout_job(job);
-    let width = (galley.size().x + 30.0).min(ui.available_width().max(0.0));
+    let width = (galley.size().x + TRIGGER_PADDING).min(ui.available_width().max(0.0));
     let height = ui.spacing().interact_size.y.max(26.0);
     let response = ui
         .add_enabled_ui(enabled, |ui| ui.add_sized([width, height], Button::new("").corner_radius(8).frame_when_inactive(false)))

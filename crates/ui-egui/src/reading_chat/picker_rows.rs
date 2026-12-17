@@ -37,6 +37,13 @@ pub(super) fn checkbox(ui: &mut Ui, checked: &mut bool, label: &str) -> Response
     response
 }
 
+/// Width of an unwrapped checkbox in a toolbar with other controls.
+pub(super) fn checkbox_width(ui: &Ui, label: &str) -> f32 {
+    let tokens = &Env::of(ui).tokens;
+    let galley = WidgetText::from(label).into_galley(ui, Some(TextWrapMode::Extend), f32::INFINITY, TextStyle::Body);
+    galley.size().x + 2.0 * tokens.space.pad.regular + tokens.size.icon.sm + tokens.space.gap.inline
+}
+
 /// Catalogs with many entries use a fixed row height so scrolling can skip off-screen models.
 pub(super) fn model_single_line(ui: &mut Ui, name: &str, selected: bool) -> Response {
     row(ui, name, Kind::Model(selected), TextWrapMode::Truncate)
