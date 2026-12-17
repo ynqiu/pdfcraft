@@ -1958,6 +1958,7 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
                 .navigation(navigation)
                 .border(border)
                 .pasteboard(surround)
+                .limit_horizontal_pan_to_pages()
                 .keep(&keep)
                 .pixel_aligned_pages()
                 .turn_per_line_event(cfg!(target_os = "windows"))

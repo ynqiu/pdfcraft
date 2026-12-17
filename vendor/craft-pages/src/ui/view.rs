@@ -478,6 +478,7 @@ pub struct PageView<'a> {
     reach: f32,
     go_to_place: GoToPlace,
     fill_screen: bool,
+    horizontal_page_bounds: bool,
     floating_scrollbars: bool,
     pixel_aligned_pages: bool,
     turn_per_line_event: bool,
@@ -511,6 +512,7 @@ impl<'a> PageView<'a> {
             reach: PICTURE_REACH,
             go_to_place: GoToPlace::AfterRowAbove,
             fill_screen: false,
+            horizontal_page_bounds: false,
             floating_scrollbars: false,
             pixel_aligned_pages: false,
             turn_per_line_event: false,
@@ -522,6 +524,14 @@ impl<'a> PageView<'a> {
     #[must_use]
     pub fn go_to_place(mut self, place: GoToPlace) -> Self {
         self.go_to_place = place;
+        self
+    }
+
+    /// Limit horizontal panning to the edges of the paper. Fitting and placing pages still use
+    /// the layout's normal insets. In discrete mode only the displayed page or spread counts.
+    #[must_use]
+    pub fn limit_horizontal_pan_to_pages(mut self) -> Self {
+        self.horizontal_page_bounds = true;
         self
     }
 
@@ -724,6 +734,7 @@ impl<'a> PageView<'a> {
             reach,
             go_to_place,
             fill_screen,
+            horizontal_page_bounds,
             floating_scrollbars,
             pixel_aligned_pages,
             turn_per_line_event,
@@ -756,7 +767,17 @@ impl<'a> PageView<'a> {
         // The canvas is given the view of the state as the pass will read it.
         let mut start = state.clone();
         start.normalise();
-        let build = Geometry { sizes: &sizes, viewport, options, spacing, bodies, go_to_place, fill_screen, cache: RefCell::new(None) };
+        let build = Geometry {
+            sizes: &sizes,
+            viewport,
+            options,
+            spacing,
+            bodies,
+            go_to_place,
+            fill_screen,
+            horizontal_page_bounds,
+            cache: RefCell::new(None),
+        };
         let geo = build.of(&start);
         let frame = Frame::of(&geo);
         let given = frame.view(rect, start.offset, geo.scale / SCREEN_POINTS_PER_POINT);
@@ -1866,6 +1887,7 @@ impl Placed {
 struct LayoutKey {
     sizes: Vec<Size>,
     viewport: Size,
+    horizontal_page_bounds: bool,
     options: LayoutOptions,
     spacing: PageSpacing,
     fit: Fit,
@@ -1895,6 +1917,7 @@ impl LayoutKey {
 struct Geometry<'a> {
     sizes: &'a [Size],
     viewport: Size,
+    horizontal_page_bounds: bool,
     options: LayoutOptions,
     spacing: PageSpacing,
     bodies: Option<&'a [(f64, f64)]>,
@@ -1916,6 +1939,7 @@ impl Geometry<'_> {
         LayoutKey {
             sizes: self.sizes.to_vec(),
             viewport: self.viewport,
+            horizontal_page_bounds: self.horizontal_page_bounds,
             options,
             spacing: self.spacing,
             fit: state.fit,
@@ -1964,7 +1988,16 @@ impl Geometry<'_> {
         // view sit in its middle.
         let whole = DocRect::new(0.0, 0.0, layout.size.width, layout.size.height);
         let pages = row.clone().map(|p| band_rect(&layout, p)).reduce(|a, b| a.union(b));
-        let doc = pages.map_or(whole, |shown| DocRect::new(0.0, shown.y0 - self.spacing.margin, layout.size.width, shown.y1 + self.spacing.margin));
+        let doc = pages.map_or(whole, |shown| {
+            // Keep a fitting layout's alignment (including a right-hand cover). When horizontal
+            // travel is possible, measure it from the paper, excluding the surrounding pasteboard.
+            let (left, right) = if self.horizontal_page_bounds && (whole.width() > self.viewport.width || shown.x1 > whole.x1) {
+                (shown.x0, shown.x1)
+            } else {
+                (whole.x0, whole.x1)
+            };
+            DocRect::new(left, shown.y0 - self.spacing.margin, right, shown.y1 + self.spacing.margin)
+        });
         let scroll_rows = scroll_rows(&layout, &options, self.viewport.height, self.spacing.margin);
         Placed { layout, scale, row, doc, pages: pages.unwrap_or(whole), scroll_rows }
     }
