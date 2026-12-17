@@ -89,6 +89,24 @@ impl PdfCraftApp {
                 };
                 self.set_theme_preference(preference);
             }
+            ("reading-colors", _) => {
+                if let Some(appearance) = crate::ReadingAppearance::page_look(value) {
+                    self.set_reading_palette(appearance, Default::default());
+                } else {
+                    self.set_reading_colors(pdfcraft_render::ReadingColors::parse(value, None, None, None, None)?);
+                }
+            }
+            ("reading-warmth", _) => {
+                let level = value
+                    .parse::<u8>()
+                    .ok()
+                    .filter(|level| *level <= crate::MAX_READING_WARMTH)
+                    .ok_or_else(|| format!("reading-warmth must be between 0 and {}", crate::MAX_READING_WARMTH))?;
+                self.adjust_reading_warmth(i32::from(level) - i32::from(self.reading_warmth()));
+            }
+            ("concise-reading-replies", _) => {
+                self.concise_reading_replies = value.parse().map_err(|_| "concise-reading-replies must be true or false")?;
+            }
             ("show_page_edge_shadows", _) => {
                 self.show_page_edge_shadows = value.parse::<bool>().map_err(|_| "show_page_edge_shadows must be true or false")?;
             }

@@ -103,6 +103,7 @@ pub struct Behavior {
     pub ask_to_lock_signatures: Option<bool>,
     pub fill_text_size: Option<f64>,
     pub fill_text_color: Option<[f64; 3]>,
+    pub concise_reading_replies: Option<bool>,
     pub show_page_edge_shadows: Option<bool>,
     pub show_rulers: Option<bool>,
     pub fill_text_border: Option<f64>,
@@ -118,11 +119,87 @@ impl Behavior {
     pub const KEY: &'static str = "behavior";
 }
 
+/// How a PDF reads on screen, independently of the interface theme.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ReadingAppearance {
+    #[default]
+    Original,
+    Warm,
+    Dark,
+    Fixed,
+}
+
+impl ReadingAppearance {
+    pub(crate) fn page_look(id: &str) -> Option<Self> {
+        match id {
+            "original" | "off" => Some(Self::Original),
+            "warm" => Some(Self::Warm),
+            "dark" => Some(Self::Dark),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn id(self, colors: &pdfcraft_render::ReadingColors) -> &str {
+        match self {
+            Self::Original => "original",
+            Self::Warm => "warm",
+            Self::Dark => "dark",
+            Self::Fixed => colors.mode_name(),
+        }
+    }
+}
+
+pub(crate) const MAX_READING_WARMTH: u8 = 5;
+
+/// Each tinted paper remembers its own temperature when switching between paper colours.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReadingWarmth {
+    dark: u8,
+    warm: u8,
+}
+
+impl Default for ReadingWarmth {
+    fn default() -> Self {
+        Self { dark: 0, warm: 3 }
+    }
+}
+
+impl ReadingWarmth {
+    pub(crate) fn level(self, appearance: ReadingAppearance) -> u8 {
+        match appearance {
+            ReadingAppearance::Original | ReadingAppearance::Fixed => 0,
+            ReadingAppearance::Warm => self.warm.max(1),
+            ReadingAppearance::Dark => self.dark,
+        }
+        .min(MAX_READING_WARMTH)
+    }
+
+    pub(crate) fn set(&mut self, appearance: ReadingAppearance, level: u8) -> ReadingAppearance {
+        let level = level.min(MAX_READING_WARMTH);
+        if appearance == ReadingAppearance::Dark {
+            self.dark = level;
+            ReadingAppearance::Dark
+        } else if level > 0 {
+            self.warm = level;
+            ReadingAppearance::Warm
+        } else if appearance == ReadingAppearance::Fixed {
+            ReadingAppearance::Fixed
+        } else {
+            ReadingAppearance::Original
+        }
+    }
+}
+
 /// Reading colours, interface scale, date format and the comment author.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct View {
     pub reading_colors: Option<pdfcraft_render::ReadingColors>,
+    /// Absent in older settings, which wrote the Off palette even for a fresh install.
+    pub reading_appearance: Option<ReadingAppearance>,
+    pub reading_warmth: Option<ReadingWarmth>,
     /// Absent follows the system: TOML has no null.
     pub ui_scale: Option<f64>,
     pub date_format: Option<String>,
@@ -691,6 +768,7 @@ pub fn import_json(text: &str) -> (PdfCraftSettings, Vec<SectionError>) {
             ask_to_lock_signatures: r.bool("ask_to_lock_signatures"),
             fill_text_size: r.f64("fill_text_size"),
             fill_text_color: r.typed("fill_text_color"),
+            concise_reading_replies: r.bool("concise_reading_replies"),
             show_page_edge_shadows: r.bool("show_page_edge_shadows"),
             show_rulers: r.bool("show_rulers"),
             fill_text_border: r.f64("fill_text_border"),
@@ -704,6 +782,8 @@ pub fn import_json(text: &str) -> (PdfCraftSettings, Vec<SectionError>) {
         let mut r = Reader::new(&root, View::KEY, &mut errors);
         View {
             reading_colors: r.typed("reading_colors"),
+            reading_appearance: r.typed("reading_appearance"),
+            reading_warmth: r.typed("reading_warmth"),
             ui_scale: r.f64("ui_scale"),
             date_format: r.string("date_format"),
             date_language: r.string("date_language"),

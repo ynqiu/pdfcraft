@@ -331,6 +331,29 @@ fn reported(h: &mut Harness<'static, PdfCraftApp>, c: &ControlClient, path: &[&s
     path.iter().fold(ok(h, c, "ui.state", json!({})), |value, key| value[*key].clone())
 }
 
+#[test]
+fn reading_warmth_is_persistent_per_paper_and_independent_of_the_interface() {
+    let (mut h, c) = harness_pages(2);
+    h.set_option("theme", "light").unwrap();
+    h.set_option("reading-warmth", "2").unwrap();
+    assert_eq!(reported(&mut h, &c, &["reading_colors"]), "warm");
+    h.set_option("reading-colors", "dark").unwrap();
+    h.set_option("reading-warmth", "4").unwrap();
+    let saved = h.state().settings_snapshot();
+
+    let (mut restarted, rc) = harness_pages(2);
+    restarted.state_mut().apply_settings(&saved);
+    assert_eq!(reported(&mut restarted, &rc, &["reading_colors"]), "dark");
+    assert_eq!(reported(&mut restarted, &rc, &["reading_warmth"]), 4);
+    restarted.set_option("reading-colors", "warm").unwrap();
+    assert_eq!(reported(&mut restarted, &rc, &["reading_warmth"]), 2);
+    restarted.set_option("reading-warmth", "0").unwrap();
+    assert_eq!(reported(&mut restarted, &rc, &["reading_colors"]), "original");
+    assert!(restarted.set_option("reading-warmth", "6").is_err());
+    assert_eq!(reported(&mut restarted, &rc, &["theme_preference"]), "Light");
+    assert_eq!(ok(&mut restarted, &rc, "ui.state", json!({}))["documents"][0]["dirty"], false);
+}
+
 /// The app's agent contract: each `ui.set` key changes the `ui.state` field it names, a value it
 /// refuses changes nothing, and none of it dirties the document.
 #[test]

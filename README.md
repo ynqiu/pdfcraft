@@ -4,11 +4,15 @@ A native PDF reader for macOS that lets you discuss a paper while you read it. A
 
 **[Download PdfCraft AI for Apple silicon Macs](https://github.com/ynqiu/pdfcraft-ai-reader/releases/latest/download/PdfCraft-AI-macOS-arm64.dmg)**. Open the disk image and drag **PdfCraft AI** into **Applications**. The release page includes the notes and SHA-256 checksum. [Latest release](https://github.com/ynqiu/pdfcraft-ai-reader/releases/latest)
 
+With a PDF open, hover over the sun or moon in the title bar and scroll up for warmer paper or down for cooler paper. Click it to choose original, warm, or dark paper and adjust the temperature with a slider. The paper colour applies to every page, including scans.
+
 ## Chat with a PDF
 
 1. Open a PDF and press **⌥⌘I** to open the reading assistant on the right.
 2. Choose what to share. **Full document** is checked by default and sends the text the app can extract, labeled by page number. Clear it to ask about the current page, or select a passage on that page to ask about just that text. For a scanned page, run OCR first or clear **Full document** and attach the page image.
 3. Type your question and press **Return** to send. **Shift+Return** starts a new line. After a single-page answer, click its page reference to jump back to the passage.
+
+Select **Concise** beside **Full document** for a short answer with the essential evidence. The assistant remembers this choice across documents and models.
 
 Replies can include inline and display equations. The reader typesets supported LaTeX when it opens a saved conversation, too. Use **Copy answer** to copy the original Markdown and LaTeX.
 

@@ -116,7 +116,8 @@ mod tools;
 mod workflows;
 
 pub(crate) use app::same_file;
-pub use app::settings;
+pub(crate) use app::settings::MAX_READING_WARMTH;
+pub use app::settings::{self, ReadingAppearance};
 pub(crate) use app::{MAX_AUTHOR_CHARS, copy_refused, date_text_for_pdf, print_refused};
 use canvas::image_pick;
 pub use canvas::scroll_speed;
@@ -369,6 +370,11 @@ pub struct PdfCraftApp {
     /// The reading-colours preference (Preferences ▸ Reading colours): applied to every open
     /// document, and documents open with it (Acrobat's Replace Document Colors).
     pub reading_colors: pdfcraft_render::ReadingColors,
+    /// The page look selected independently of the interface theme.
+    reading_appearance: ReadingAppearance,
+    reading_warmth: settings::ReadingWarmth,
+    /// Ask reading models for a short, evidence-based answer to each new question.
+    pub(crate) concise_reading_replies: bool,
     /// App-wide page decoration only; never part of a PDF edit or render request.
     pub show_page_edge_shadows: bool,
     /// View ▸ Show/Hide ▸ Rulers: horizontal and vertical rulers around the page area.

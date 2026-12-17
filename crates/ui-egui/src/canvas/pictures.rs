@@ -14,6 +14,7 @@ use pdfcraft_render::DocInfo;
 use pdfcraft_render::{PRINT_TAG, PageRenderer, RenderConfig, RenderRequest, RenderWarning, RequestKind, Tile};
 
 use super::cache::{grayscale, texture_image};
+use super::reading_palette::ReadingPalette;
 
 /// A print preview picture: the page, in colour or as the monochrome print will be.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -131,6 +132,7 @@ pub struct DocPages<'a> {
     info: Option<&'a DocInfo>,
     bytes: Arc<Vec<u8>>,
     config: RenderConfig,
+    reading_palette: Option<ReadingPalette>,
     rotation: u16,
     /// Device pixels per PDF point for a reading canvas. Other pictures use their requested thumbnail size.
     canvas_scale: Cell<Option<f32>>,
@@ -148,11 +150,33 @@ impl<'a> DocPages<'a> {
             info: document.map(|d| &d.info),
             bytes: document.map(|d| d.display.clone()).unwrap_or_default(),
             config: session.render_config(doc).unwrap_or_default(),
+            reading_palette: None,
             rotation: 0,
             canvas_scale: Cell::new(None),
             revisions: None,
             reports: None,
         }
+    }
+
+    /// Apply a display palette to the document's original colours. An explicit per-document
+    /// reading-colour override already controls both the render and its paper.
+    #[must_use]
+    pub(crate) fn reading_palette(mut self, palette: Option<ReadingPalette>) -> Self {
+        if self.config.reading_colors.params.is_none() {
+            self.reading_palette = palette;
+        }
+        self
+    }
+
+    pub(crate) fn paper(&self) -> Color32 {
+        self.reading_palette.map_or_else(
+            || self.config.reading_colors.params.map_or(Color32::WHITE, |p| Color32::from_rgb(p.background[0], p.background[1], p.background[2])),
+            |palette| palette.paper,
+        )
+    }
+
+    fn screen_palette(&self, print: Option<bool>) -> Option<ReadingPalette> {
+        if print.is_some() { None } else { self.reading_palette }
     }
 
     /// Shows the pages turned by the view's rotation (degrees clockwise).
@@ -185,7 +209,8 @@ impl<'a> DocPages<'a> {
         let generation = self.revisions.map_or((self.generation, 0), |r| r.of(page));
         let region = request.region.map(|r| [r.min.x.to_bits(), r.min.y.to_bits(), r.max.x.to_bits(), r.max.y.to_bits()]);
         let scale = self.native_raster(page, request).map(|(scale, _)| scale.to_bits());
-        Revision::of(&(self.id, generation, request.side, region, scale, self.rotation, print))
+        let colors = self.config.reading_colors.params.filter(|_| print.is_none()).map(|p| (p.text, p.background, p.only_black, p.line_art));
+        Revision::of(&(self.id, generation, request.side, region, scale, self.rotation, print, self.screen_palette(print), colors))
     }
 
     /// The reader's picture and its placement share a device-pixel grid. Thumbnail requests round
@@ -231,6 +256,7 @@ impl<'a> DocPages<'a> {
         // Installed faces draw on screen only: a print preview must match the printout.
         let config = if print.is_some() { self.config.clone() } else { self.config.clone().on_screen() };
         let tag = if print.is_some() { PRINT_TAG } else { 0 };
+        let palette = self.screen_palette(print);
         let whole_page = request.region.is_none();
         ThumbRender::Later(Box::new(move |cancel| {
             if cancel.is_cancelled() {
@@ -266,7 +292,12 @@ impl<'a> DocPages<'a> {
                 return Err(LoadFailure::Unreadable);
             }
             let image = turned(texture_image(size, out.rgba), rotation);
-            Ok(LoadedPicture::Image(if print == Some(true) { grayscale(image) } else { image }))
+            let image = match palette {
+                Some(palette) => palette.apply(image),
+                None if print == Some(true) => grayscale(image),
+                None => image,
+            };
+            Ok(LoadedPicture::Image(image))
         }))
     }
 }

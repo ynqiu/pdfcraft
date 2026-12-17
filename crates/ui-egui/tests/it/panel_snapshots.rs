@@ -145,6 +145,19 @@ fn reading_assistant_scope_switches_between_document_and_page_from_the_keyboard(
     h.run_steps(3);
     assert_eq!(checkbox(&h), Some(Toggled::True));
     assert!(h.query_by_role_and_label(Role::Button, "Attach image").is_none());
+    let concise = |h: &Harness<'static, PdfCraftApp>| h.get_by_role_and_label(Role::CheckBox, "Concise").accesskit_node().toggled();
+    assert_eq!(concise(&h), Some(Toggled::False));
+    h.get_by_role_and_label(Role::CheckBox, "Concise").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Space);
+    h.run_steps(3);
+    assert_eq!(concise(&h), Some(Toggled::True));
+    assert_eq!(checkbox(&h), Some(Toggled::True), "reply length and source scope are independent");
+    let saved = h.state().settings_snapshot();
+    let mut restored = harness("reading_chat");
+    restored.state_mut().apply_settings(&saved);
+    restored.run_steps(3);
+    assert_eq!(concise(&restored), Some(Toggled::True));
 }
 
 #[cfg(not(target_arch = "wasm32"))]

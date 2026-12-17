@@ -45,6 +45,7 @@ pub(crate) mod page_parts;
 pub(crate) mod page_tools;
 pub(crate) mod pictures;
 mod presenter;
+pub(crate) mod reading_palette;
 pub mod rulers;
 #[cfg(target_os = "macos")]
 mod scroll_indicators;
@@ -1786,9 +1787,14 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
     }
     // No dialog, close prompt or palette over the page: only then does page input count.
     let unobstructed = !app.modal_open() && !app.palette_open;
+    let palette = reading_palette::ReadingPalette::for_appearance(app.reading_appearance(), app.reading_warmth());
     if app.views[index].organize {
         let invert_middle = app.navigation_options().invert_middle;
-        organize_grid(&mut app.views[index], doc, &mut organize::GridCx { ui, session: &app.session, zoom: &mut app.organize_zoom, invert_middle });
+        organize_grid(
+            &mut app.views[index],
+            doc,
+            &mut organize::GridCx { ui, session: &app.session, zoom: &mut app.organize_zoom, invert_middle, palette },
+        );
         return None;
     }
     // The room under the notice bars, inside the rect the caller gave.
@@ -1808,10 +1814,6 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
     let allowed = doc.allows_annotation();
     let can_modify = doc.allows_modification();
     let form = doc.form.clone();
-    let paper = app.session.reading_colors(doc_id).and_then(|c| c.params).map_or(Color32::WHITE, |p| {
-        let [r, g, b] = p.background;
-        Color32::from_rgb(r, g, b)
-    });
     let table_preview = crate::field_table_ui::preview(&mut app.dialogs, doc_id);
     // Full screen shows the pages on black, as production does.
     let surround = if app.full_screen_document() { PasteboardColor::Black } else { PasteboardColor::Default };
@@ -1946,13 +1948,13 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
         find_marks: &find_marks,
         table_preview: table_preview.as_ref(),
     };
-    let source = DocPages::new(&app.session, doc_id).rotated(state.rotation).revisions(revisions).reports(reports);
+    let source = DocPages::new(&app.session, doc_id).reading_palette(palette).rotated(state.rotation).revisions(revisions).reports(reports);
     // A modal over the pages blocks the canvas's keys and presses in the framework, so the view needs no gate here.
     // Scope each tab's PageView by its view key so per-canvas gestures (like middle-button autoscroll) stay tab-local.
     let mut callbacks = PageCallbacks { session, momentary, cx: &cx, out: &mut body_out, parts: None, field_arrived: false };
     let out = ui
         .push_id(view_key, |ui| {
-            PageView::new(tl!("Pages"), &source, state, DataColor::new(paper))
+            PageView::new(tl!("Pages"), &source, state, DataColor::new(source.paper()))
                 .navigation(navigation)
                 .border(border)
                 .pasteboard(surround)

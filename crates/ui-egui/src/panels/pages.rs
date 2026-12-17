@@ -28,6 +28,7 @@ pub(super) fn body(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
     let Some(doc) = app.session.get(id) else { return result };
     let editable = doc.allows_assembly() && doc.read_only_reason.is_none() && !modal;
     let count = doc.info.pages.len();
+    let palette = crate::canvas::reading_palette::ReadingPalette::for_appearance(app.reading_appearance(), app.reading_warmth());
     let Some(view) = app.views.get_mut(index) else { return result };
 
     if view.selected.items.len() > 1 {
@@ -35,7 +36,7 @@ pub(super) fn body(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
         Text::new(crate::i18n::fmt(tl!("{n} pages selected"), &[("n", &count)])).show(ui);
     }
 
-    let source = crate::canvas::pictures::DocPages::new(&app.session, id);
+    let source = crate::canvas::pictures::DocPages::new(&app.session, id).reading_palette(palette);
     let before = view.thumbnail_zoom();
     let mut zoom = f64::from(before);
     let current = view.current();
@@ -44,7 +45,7 @@ pub(super) fn body(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
     let reveal = (!dragging && (view.panel_followed != Some(current) || view.panel_zoom_followed != before)).then_some(current);
     view.panel_followed = Some(current);
     view.panel_zoom_followed = before;
-    let output = PageThumbnails::new(tl!("Pages"), &source, &mut view.selected, current, DataColor::new(egui::Color32::WHITE))
+    let output = PageThumbnails::new(tl!("Pages"), &source, &mut view.selected, current, DataColor::new(source.paper()))
         .id(grid_id)
         .picks_beside_current(true)
         .editable(editable)

@@ -1,5 +1,6 @@
 use super::settings::{self, PdfCraftSettings};
 use super::{PdfCraftApp, RedactPrefs, Session, actions_ui, canvas, combine_ui, fill_sign, i18n, print_paper, print_ui, stamps_ui, ui_scale};
+use crate::ReadingAppearance;
 use craft::theme::ModeChoice;
 use craft::window::policy::TitleBarPref;
 use pdfcraft_engine::print::names as print_names;
@@ -120,6 +121,36 @@ impl PdfCraftApp {
     /// not just the active one (Preferences ▸ Reading colours, Acrobat's Replace Document
     /// Colors). A document the change actually touches re-renders.
     pub fn set_reading_colors(&mut self, colors: pdfcraft_render::ReadingColors) {
+        self.set_reading_palette(if colors.params.is_some() { ReadingAppearance::Fixed } else { ReadingAppearance::Original }, colors);
+    }
+
+    /// A fixed solid-paint palette takes precedence over a whole-page tint.
+    pub(crate) fn reading_appearance(&self) -> ReadingAppearance {
+        if self.reading_colors.params.is_some() { ReadingAppearance::Fixed } else { self.reading_appearance }
+    }
+
+    pub(crate) fn reading_warmth(&self) -> u8 {
+        self.reading_warmth.level(self.reading_appearance())
+    }
+
+    /// Moving from a fixed palette starts at neutral. Reaching a limit leaves the current choice alone.
+    pub(crate) fn adjust_reading_warmth(&mut self, steps: i32) -> bool {
+        let current = self.reading_warmth();
+        let next = i32::from(current).saturating_add(steps).clamp(0, i32::from(crate::MAX_READING_WARMTH)) as u8;
+        if next == current {
+            return false;
+        }
+        let appearance = self.reading_warmth.set(self.reading_appearance(), next);
+        if self.reading_appearance() != appearance {
+            self.set_reading_palette(appearance, Default::default());
+        }
+        true
+    }
+
+    /// Warm and dark tint the finished page. Fixed palettes replace solid paints during render.
+    pub(crate) fn set_reading_palette(&mut self, appearance: ReadingAppearance, colors: pdfcraft_render::ReadingColors) {
+        self.reading_appearance = appearance;
+        let colors = if appearance == ReadingAppearance::Fixed { colors } else { Default::default() };
         self.reading_colors = colors;
         for i in 0..self.views.len() {
             // Idempotent per document: the engine says whether anything changed.
@@ -204,6 +235,7 @@ impl PdfCraftApp {
             ask_to_lock_signatures: Some(self.ask_to_lock_signatures),
             fill_text_size: Some(self.fill_text_size),
             fill_text_color: Some(self.fill_text_color),
+            concise_reading_replies: Some(self.concise_reading_replies),
             show_page_edge_shadows: Some(self.show_page_edge_shadows),
             show_rulers: Some(self.show_rulers),
             fill_text_border: Some(self.fill_text_default.width),
@@ -214,6 +246,8 @@ impl PdfCraftApp {
         };
         let view = settings::View {
             reading_colors: Some(self.reading_colors),
+            reading_appearance: Some(self.reading_appearance()),
+            reading_warmth: Some(self.reading_warmth),
             ui_scale: self.ui_scale.map(f64::from),
             date_format: Some(self.session.date_format().to_string()),
             date_language: self.session.date_language().map(str::to_string),
@@ -553,6 +587,9 @@ impl PdfCraftApp {
         if let Some(color) = b.fill_text_color.and_then(fill_sign::valid_text_color) {
             self.fill_text_color = color;
         }
+        if let Some(concise) = b.concise_reading_replies {
+            self.concise_reading_replies = concise;
+        }
         if let Some(show) = b.show_page_edge_shadows {
             self.show_page_edge_shadows = show;
         }
@@ -579,8 +616,15 @@ impl PdfCraftApp {
 
     /// Display defaults, units, language and the author.
     fn apply_view(&mut self, v: &settings::View) {
-        if let Some(colors) = v.reading_colors {
-            self.reading_colors = colors;
+        if let Some(warmth) = v.reading_warmth {
+            self.reading_warmth = warmth;
+        }
+        if v.reading_colors.is_some() || v.reading_appearance.is_some() {
+            let colors = v.reading_colors.unwrap_or_default();
+            // Older settings only stored a palette; Off displayed the original PDF.
+            let appearance =
+                v.reading_appearance.unwrap_or(if colors.params.is_some() { ReadingAppearance::Fixed } else { ReadingAppearance::Original });
+            self.set_reading_palette(appearance, colors);
         }
         // A size out of range follows the system, and so does none: TOML has no null to save it as.
         self.ui_scale = v.ui_scale.and_then(ui_scale::valid);

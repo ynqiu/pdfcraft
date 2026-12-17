@@ -19,11 +19,11 @@ pub(super) struct Composer<'a> {
 }
 
 impl Composer<'_> {
-    pub(super) fn show(&self, ui: &mut Ui, chat: &mut Conversation, focus: &mut bool, model: &str) -> (bool, egui::Response) {
-        ui.vertical(|ui| Frame::new().inner_margin(Margin::symmetric(10, 7)).show(ui, |ui| self.body(ui, chat, focus, model)).inner).inner
+    pub(super) fn show(&self, ui: &mut Ui, chat: &mut Conversation, focus: &mut bool, concise: &mut bool, model: &str) -> (bool, egui::Response) {
+        ui.vertical(|ui| Frame::new().inner_margin(Margin::symmetric(10, 7)).show(ui, |ui| self.body(ui, chat, focus, concise, model)).inner).inner
     }
 
-    fn body(&self, ui: &mut Ui, chat: &mut Conversation, focus: &mut bool, model: &str) -> (bool, egui::Response) {
+    fn body(&self, ui: &mut Ui, chat: &mut Conversation, focus: &mut bool, concise: &mut bool, model: &str) -> (bool, egui::Response) {
         ui.set_width(ui.available_width());
         let env = Env::of(ui);
         let colors = &env.tokens.color;
@@ -116,6 +116,10 @@ impl Composer<'_> {
                     if !ui.is_sizing_pass() && scope.changed() {
                         chat.page_only = !full_document;
                     }
+                    ui.push_id("reading-concise", |ui| {
+                        super::picker_rows::checkbox(ui, concise, tl!("Concise"))
+                            .on_hover_text(tl!("Lead with the answer and include only essential supporting detail."));
+                    });
                 }
                 let can_answer = match search {
                     Some(query) => !query.is_empty() && chat.images.is_empty(),

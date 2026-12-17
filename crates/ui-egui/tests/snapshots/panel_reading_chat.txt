@@ -24,6 +24,7 @@ TabPanel "Reading assistant"
     MultilineTextInput "Question"
     MultilineTextInput
     CheckBox "Full document" [on]
+    CheckBox "Concise" [off]
     Button "Send" [disabled]
     Button "Switch model" = "Choose model"
     Label = "Send to example.invalid"

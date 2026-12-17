@@ -247,3 +247,10 @@
 @id	printPanel.oneSided	单面打印
 @id	printPanel.longEdge	沿长边翻转
 @id	printPanel.shortEdge	沿短边翻转
+	Concise	简洁
+	Lead with the answer and include only essential supporting detail.	先给结论，只保留必要的依据。
+	Paper colour	纸面颜色
+	Original paper	原色纸面
+	Warm paper	暖色纸面
+	Dark paper	夜间纸面
+	Scroll up for warmer paper, down for cooler paper.	向上滚动让纸面更暖，向下滚动让纸面更冷。

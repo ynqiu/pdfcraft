@@ -421,7 +421,7 @@ mod tests {
         chat.restored.push(row.restore(&revision, 4, 2, Service::Local));
         assert!(chat.restored[0].source.has_selection());
         assert_eq!(chat.restored[0].source.passage_start, row.passage_start);
-        let has_answer = |chat: &Conversation| chat.history(4).iter().any(|m| m.content == row.answer);
+        let has_answer = |chat: &Conversation| chat.history(4, false).iter().any(|m| m.content == row.answer);
         assert!(!has_answer(&chat));
         chat.continue_restored = true;
         assert!(has_answer(&chat));
@@ -433,9 +433,9 @@ mod tests {
         let local = ArchivedTurn { local: true, ..row };
         chat.restored[0] = local.restore(&revision, 4, 2, Service::Local);
         chat.continue_restored = false;
-        assert!(chat.history(4).iter().any(|m| m.content == local.answer));
+        assert!(chat.history(4, false).iter().any(|m| m.content == local.answer));
         chat.restored[0] = local.restore(&revision, 4, 2, Service::Compatible);
-        assert!(chat.history(4).iter().all(|m| m.content != local.answer));
+        assert!(chat.history(4, false).iter().all(|m| m.content != local.answer));
     }
 
     #[test]

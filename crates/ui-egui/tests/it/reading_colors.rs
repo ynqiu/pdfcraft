@@ -100,7 +100,7 @@ fn reading_colours_preference_round_trips() {
     });
     h.run_steps(4);
     assert_eq!(h.state().reading_colors, ReadingColors::default());
-    for preset in ["Off", "White on black"] {
+    for preset in ["Original", "White on black"] {
         pick_reading_colours(&mut h, preset);
         pick_reading_colours(&mut h, "Custom");
         let label = "Only change the colour of black text or line art";
@@ -126,12 +126,21 @@ fn reading_colours_preference_round_trips() {
     let mut restored = crate::control::new_app();
     restored.apply_settings(&h.state().settings_snapshot());
     assert_eq!(restored.reading_colors, ReadingColors::WHITE_ON_BLACK);
-    // A settings file without the field keeps Off.
+    // Older versions saved an empty palette even when the user had never touched reading colours.
     let restore = |app: &mut PdfCraftApp, json: &str| app.apply_settings(&pdfcraft_ui_egui::settings::import_json(json).0);
     let mut fresh = crate::control::new_app();
     restore(&mut fresh, r#"{"theme": "dark"}"#);
     assert_eq!(fresh.reading_colors, ReadingColors::default());
-    // A corrupt value falls back to Off instead of panicking.
+    assert_eq!(fresh.settings_snapshot().view.reading_appearance, Some(pdfcraft_ui_egui::ReadingAppearance::Original));
+    restore(&mut fresh, r#"{"reading_colors":{"params":null}}"#);
+    assert_eq!(fresh.settings_snapshot().view.reading_appearance, Some(pdfcraft_ui_egui::ReadingAppearance::Original));
+    let mut legacy = restored.settings_snapshot();
+    legacy.view.reading_appearance = None;
+    fresh.apply_settings(&legacy);
+    assert_eq!(fresh.reading_colors, ReadingColors::WHITE_ON_BLACK);
+    assert_eq!(fresh.settings_snapshot().view.reading_appearance, Some(pdfcraft_ui_egui::ReadingAppearance::Fixed));
+    // A corrupt value in a fresh install falls back to the default policy.
+    let mut fresh = crate::control::new_app();
     restore(&mut fresh, r#"{"reading_colors": {"params": {"text": "zzz", "background": [0, 0, 0], "only_black": false, "line_art": true}}}"#);
     assert_eq!(fresh.reading_colors, ReadingColors::default());
     restore(&mut fresh, r#"{"reading_colors": 7}"#);
@@ -150,22 +159,33 @@ fn reading_presets_follow_appearance_and_do_not_change_the_interface_theme() {
         }
     });
     h.run_steps(6);
-    // The document's own colours: the row starts on Off.
+    // A fresh reader starts on the PDF's own colours, independently of the surrounding theme.
     let row = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Reading colours");
-    assert_eq!(row.value().as_deref(), Some("Off"));
+    assert_eq!(row.value().as_deref(), Some("Original"));
     let theme = h.state().theme_preference;
     for (label, expected) in [
         ("White on black", ReadingColors::WHITE_ON_BLACK),
         ("Yellow on black", ReadingColors::YELLOW_ON_BLACK),
         ("Green on black", ReadingColors::GREEN_ON_BLACK),
         ("Black on white", ReadingColors::BLACK_ON_WHITE),
-        ("Off", ReadingColors::default()),
+        ("Yellow", ReadingColors::default()),
+        ("Dark", ReadingColors::default()),
+        ("Original", ReadingColors::default()),
     ] {
         pick_reading_colours(&mut h, label);
         h.get_by_label("OK").click();
         h.run_steps(3);
         assert_eq!(h.state().reading_colors, expected);
         assert_eq!(h.state().theme_preference, theme);
+        let appearance = match label {
+            "Original" => pdfcraft_ui_egui::ReadingAppearance::Original,
+            "Yellow" => pdfcraft_ui_egui::ReadingAppearance::Warm,
+            "Dark" => pdfcraft_ui_egui::ReadingAppearance::Dark,
+            _ => pdfcraft_ui_egui::ReadingAppearance::Fixed,
+        };
+        let mut restored = crate::control::new_app();
+        restored.apply_settings(&h.state().settings_snapshot());
+        assert_eq!(restored.settings_snapshot().view.reading_appearance, Some(appearance));
         h.state_mut().open_preferences();
         h.run_steps(4);
     }

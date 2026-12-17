@@ -31,6 +31,9 @@
 //!   existing save prompt when any document has unsaved edits or typing. No discard parameter.
 //! - `ui.command {id}`: run a registry command (as the menu would). `ui.commands` lists them.
 //! - `ui.set {key, value}`: view options (`--page`, `--zoom`, …), plus persistent preferences.
+//!   `reading-colors=original|warm|dark` selects the paper colour, or accepts a fixed contrast preset.
+//!   `concise-reading-replies=true|false` asks the reading assistant to keep new answers brief.
+//!   `reading-warmth=0..5` changes the paper's warmth. Both adjust the page independently of the interface.
 //!   `select` accepts physical page numbers and ranges such as `1,12,16-18`; blank clears the
 //!   explicit selection. `ui.state.active.selected_pages` reports it.
 //!   `default-mode=all|read|edit|convert|sign` applies to future PDF opens; `mode` overrides it

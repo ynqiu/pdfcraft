@@ -16,6 +16,7 @@ use crate::{PdfCraftApp, side_panels};
 
 pub(crate) mod doc_tabs;
 mod mode_bar;
+mod paper;
 pub(crate) mod view_rail;
 
 pub(crate) const HOME_ICON: &str = "home";
@@ -115,6 +116,8 @@ fn title_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     // The button names the choice it shows; a click steps to the next one.
     let theme_label = format!("{}: {theme_label}", tl!("Display theme"));
     let embedded = app.embedded;
+    let paper = app.active_ids().map(|_| (app.reading_appearance(), app.reading_warmth()));
+    let mut paper_action = None;
     let out = TitleBar::new()
         .trailing(|ui, _| {
             // One click to the community, from anywhere in the app (hidden in embedded mode, #2490).
@@ -127,8 +130,13 @@ fn title_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                     .show(ui);
             }
             IconButton::command(IconId::new("circle-help"), "help.shortcuts").show(ui);
-            let theme_button = IconButton::command(IconId::new(theme_icon), ThemeChoice::NextMode.command()).label(theme_label.clone()).show(ui);
-            let opener = theme_button.response().clone();
+            let opener = if let Some((mode, warmth)) = paper {
+                let (response, change) = paper::button(mode, warmth, ui);
+                paper_action = change;
+                response
+            } else {
+                IconButton::command(IconId::new(theme_icon), ThemeChoice::NextMode.command()).label(theme_label.clone()).show(ui).response().clone()
+            };
             Menu::context(tl!("Appearance"), &opener).show(ui, |ui, _| {
                 let appearance = CommandRef::with_params("app.preferences", serde_json::json!({ "tab": "appearance" }));
                 MenuItem::command(appearance).label(tl!("Appearance settings…")).show(ui);
@@ -144,6 +152,9 @@ fn title_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
             doc_tabs::strip(app, ui, Place::Main);
         })
         .output;
+    if let Some(action) = paper_action {
+        action.apply(app);
+    }
     if out.close_requested {
         app.request_quit(&ctx);
     }

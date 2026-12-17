@@ -28,6 +28,7 @@ use crate::scroll_speed::ScrollSpeed;
 use crate::state::Mode;
 use crate::ui_scale;
 use crate::units::Unit;
+use crate::{ReadingAppearance, settings::ReadingWarmth};
 
 /// What the open Preferences window keeps between passes; `PdfCraftApp::preferences` holds it while
 /// the window is open.
@@ -243,6 +244,8 @@ struct PrefsDraft {
     system_title_bar: bool,
     show_page_edge_shadows: bool,
     reading_colors: pdfcraft_render::ReadingColors,
+    reading_appearance: ReadingAppearance,
+    reading_warmth: ReadingWarmth,
     // The picker stays editable even when the custom palette currently equals a preset.
     custom_reading_colors: bool,
     default_mode: Mode,
@@ -286,6 +289,8 @@ impl PrefsDraft {
             system_title_bar: app.title_bar_choice == TitleBarPref::System,
             show_page_edge_shadows: app.show_page_edge_shadows,
             reading_colors: app.reading_colors,
+            reading_appearance: app.reading_appearance(),
+            reading_warmth: app.reading_warmth,
             custom_reading_colors: app.reading_colors.mode_name() == "custom",
             default_mode: app.default_mode,
             view_defaults: app.view_defaults,
@@ -333,6 +338,8 @@ impl PrefsDraft {
             system_title_bar: false,
             show_page_edge_shadows: true,
             reading_colors: Default::default(),
+            reading_appearance: Default::default(),
+            reading_warmth: Default::default(),
             custom_reading_colors: false,
             default_mode: Mode::AllTools,
             view_defaults: ViewDefaults::default(),
@@ -616,9 +623,8 @@ fn speed_table<'a>() -> Table<'a, ScrollSpeed> {
 }
 
 /// The reading-colour presets by the id `ReadingColors::mode_name` gives them.
-fn reading_presets() -> [(&'static str, &'static str, pdfcraft_render::ReadingColors); 5] {
+fn reading_presets() -> [(&'static str, &'static str, pdfcraft_render::ReadingColors); 4] {
     [
-        ("off", tl!("Off"), pdfcraft_render::ReadingColors::default()),
         ("black-on-white", tl!("Black on white"), pdfcraft_render::ReadingColors::BLACK_ON_WHITE),
         ("white-on-black", tl!("White on black"), pdfcraft_render::ReadingColors::WHITE_ON_BLACK),
         ("yellow-on-black", tl!("Yellow on black"), pdfcraft_render::ReadingColors::YELLOW_ON_BLACK),
@@ -697,15 +703,24 @@ impl PreferencesModel for Prefs<'_> {
             ("view.form_reminder", PrefValue::Bool(v)) => d.show_form_field_reminder = v,
             ("appearance.highlight_fields", PrefValue::Bool(v)) => d.highlight_fields = v,
             ("appearance.reading.mode", PrefValue::Choice(id)) => {
-                if id == "custom" {
+                if let Some(appearance) = ReadingAppearance::page_look(&id) {
+                    d.reading_appearance = appearance;
+                    d.custom_reading_colors = false;
+                    d.reading_colors = Default::default();
+                } else if id == "custom" {
+                    d.reading_appearance = ReadingAppearance::Fixed;
                     d.custom_reading_colors = true;
                     if d.reading_colors.params.is_none() {
                         d.reading_colors = pdfcraft_render::ReadingColors::BLACK_ON_WHITE;
                     }
                 } else if let Some((.., colors)) = reading_presets().into_iter().find(|(name, ..)| *name == id) {
+                    d.reading_appearance = ReadingAppearance::Fixed;
                     d.custom_reading_colors = false;
                     d.reading_colors = colors;
                 }
+            }
+            ("appearance.reading.warmth", PrefValue::Int(v)) => {
+                d.reading_appearance = d.reading_warmth.set(d.reading_appearance, v.clamp(0, i64::from(crate::MAX_READING_WARMTH)) as u8);
             }
             ("appearance.reading.text", PrefValue::Color(c)) => {
                 if let Some(p) = d.reading_colors.params.as_mut() {
@@ -839,6 +854,8 @@ impl PreferencesModel for Prefs<'_> {
                 *self.selection = SelectionChange::default();
                 d.show_page_edge_shadows = fresh.show_page_edge_shadows;
                 d.reading_colors = fresh.reading_colors;
+                d.reading_appearance = fresh.reading_appearance;
+                d.reading_warmth = fresh.reading_warmth;
                 d.custom_reading_colors = fresh.custom_reading_colors;
                 d.highlight_fields = fresh.highlight_fields;
             }
@@ -948,7 +965,8 @@ impl PreferencesDraft for Prefs<'_> {
             self.app.applied_title_bar = Some(title_bar);
         }
         self.app.show_page_edge_shadows = d.show_page_edge_shadows;
-        self.app.set_reading_colors(d.reading_colors);
+        self.app.set_reading_palette(d.reading_appearance, d.reading_colors);
+        self.app.reading_warmth = d.reading_warmth;
         self.app.default_mode = d.default_mode;
         self.app.view_defaults = d.view_defaults;
         self.app.full_screen_fill = d.full_screen_fill;
@@ -1066,15 +1084,22 @@ impl Prefs<'_> {
 
     fn appearance_page(&self) -> PageSpec<'_> {
         let d = &*self.draft;
-        let mode = if d.custom_reading_colors { "custom" } else { d.reading_colors.mode_name() };
+        let mode = if d.custom_reading_colors { "custom" } else { d.reading_appearance.id(&d.reading_colors) };
         let presets = reading_presets();
-        let mut modes: Vec<_> = presets.iter().map(|(id, label, _)| Entry::new(*id, *label)).collect();
+        let mut modes = vec![Entry::new("original", tl!("Original")), Entry::new("warm", tl!("Yellow")), Entry::new("dark", tl!("Dark"))];
+        modes.extend(presets.iter().map(|(id, label, _)| Entry::new(*id, *label)));
         modes.push(Entry::new("custom", tl!("Custom")));
         let custom = mode == "custom";
         let (text, background, only_black, line_art) =
             d.reading_colors.params.map_or(([0, 0, 0], [255, 255, 255], false, true), |p| (p.text, p.background, p.only_black, p.line_art));
         let reading = vec![
             RowSpec::new("appearance.reading.mode", tl!("Reading colours"), RowKind::choice(mode, modes)),
+            RowSpec::new(
+                "appearance.reading.warmth",
+                tl!("Temperature"),
+                RowKind::int(i64::from(d.reading_warmth.level(d.reading_appearance)), 0..=i64::from(crate::MAX_READING_WARMTH)),
+            )
+            .enabled(d.reading_appearance != ReadingAppearance::Fixed),
             RowSpec::new("appearance.reading.text", tl!("Text"), RowKind::Color(rgb(text))).enabled(custom),
             RowSpec::new("appearance.reading.background", tl!("Page background"), RowKind::Color(rgb(background))).enabled(custom),
             RowSpec::new("appearance.reading.only_black", tl!("Only change the colour of black text or line art"), RowKind::Bool(only_black))
