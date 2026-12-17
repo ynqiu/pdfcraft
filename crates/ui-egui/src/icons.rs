@@ -204,6 +204,64 @@ mod tests {
         }
     }
 
+    /// Both the app's authored SVGs and the catalog's theme-calibrated glyphs must visibly thicken in a tool slot.
+    #[test]
+    fn annotation_tool_emphasis_increases_the_ink_in_each_glyph_mask() {
+        use craft::ui::contract::{Props as _, Show as _};
+        use craft::ui::rails::{FlyoutButton, RailTool};
+        use craft::ui::runtime::commands::{CommandInput, CommandRef};
+        use craft::ui::runtime::env::{ToolSelectionStyle, with_env};
+        use craft::ui::style::GlyphRole;
+        use craft::ui::testing::Frames;
+
+        register();
+        let catalog = crate::commands::catalog::catalog(false).unwrap();
+        for command in ["comment.freetext", "comment.highlight", "view.hand_tool"] {
+            let mut frames = Frames::new();
+            frames.commands(CommandInput::new().catalog(catalog.clone()));
+            frames.record_paint();
+            let tools = [RailTool::new(0_u8, CommandRef::new(command))];
+            let mut masks = std::collections::HashMap::new();
+            let glyph = ToolSelectionStyle::Glyph { normal_percent: 125, selected_percent: 165 };
+            let mut ink = |style, selected| {
+                frames.frame(Vec::new(), |ui| {
+                    with_env(
+                        ui,
+                        |env| {
+                            env.values.set(style);
+                        },
+                        |ui| {
+                            FlyoutButton::new(&tools, &0).glyphs(GlyphRole::ToolRail).selected(selected).show(ui);
+                        },
+                    );
+                });
+                let mut out = frames.take_paint().unwrap();
+                for (id, updates) in out.textures_delta.set.drain() {
+                    for update in updates.into_iter().filter(|update| update.pos.is_none()) {
+                        let egui::ImageData::Color(image) = update.image;
+                        masks.insert(id, image.pixels.iter().map(|pixel| u64::from(pixel.a())).sum::<u64>());
+                    }
+                }
+                out.textures_delta.clear();
+                let texture = frames
+                    .ctx
+                    .tessellate(out.shapes, out.pixels_per_point)
+                    .into_iter()
+                    .find_map(|painted| match painted.primitive {
+                        egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => Some(mesh.texture_id),
+                        _ => None,
+                    })
+                    .expect("painted tool icon");
+                masks[&texture]
+            };
+            let plain = ink(ToolSelectionStyle::Button, false);
+            let idle = ink(glyph, false);
+            let active = ink(glyph, true);
+            assert!(plain < idle && idle < active, "{command}: ordinary {plain}, idle {idle}, active {active}");
+            assert_eq!(ink(ToolSelectionStyle::Button, false), plain, "outside the styled rail the original mask is reused");
+        }
+    }
+
     /// `register_app_icons` keeps the catalogue's glyph and only logs a clash, so a shadowing name would draw the
     /// wrong icon without a failure.
     #[test]
