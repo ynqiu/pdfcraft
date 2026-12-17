@@ -26,7 +26,7 @@ impl Action {
 pub(super) fn button(mode: ReadingAppearance, warmth: u8, ui: &mut Ui) -> (Response, Option<Action>) {
     let icon = if mode == ReadingAppearance::Dark { "moon" } else { "sun" };
     let hint = tl!("Scroll up for warmer paper, down for cooler paper.");
-    let response = IconButton::new(IconId::new(icon)).label(tl!("Paper colour")).tooltip(hint).show(ui).response().clone();
+    let response = IconButton::new(IconId::new(icon)).label(tl!("Paper colour")).show(ui).response().clone();
     let steps = wheel_steps(&response);
     let next = i32::from(warmth).saturating_add(steps).clamp(0, i32::from(MAX_READING_WARMTH)) as u8;
     let level = format!("{}  {}/{}", tl!("Temperature"), next, MAX_READING_WARMTH);
@@ -36,36 +36,42 @@ pub(super) fn button(mode: ReadingAppearance, warmth: u8, ui: &mut Ui) -> (Respo
         announce(ui.ctx(), level.clone(), Politeness::Polite);
         ui.ctx().request_repaint();
     }
-    let popup = egui::Popup::menu(&response);
-    let popup_open = popup.is_open();
+    let popup = egui::Popup::menu(&response).accessible_name(tl!("Paper colour")).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    let popup_open = popup
+        .show(|ui| {
+            ui.set_min_width(150.0);
+            let mut warmth = next;
+            if ui.add(egui::Slider::new(&mut warmth, 0..=MAX_READING_WARMTH).text(tl!("Temperature"))).changed() {
+                action = Some(Action::Adjust(i32::from(warmth) - i32::from(next)));
+            }
+            ui.separator();
+            for (choice, label) in [
+                (ReadingAppearance::Original, tl!("Original paper")),
+                (ReadingAppearance::Warm, tl!("Warm paper")),
+                (ReadingAppearance::Dark, tl!("Dark paper")),
+            ] {
+                if ui.selectable_label(choice == mode, label).clicked() {
+                    action = Some(Action::Select(choice));
+                    ui.close();
+                }
+            }
+        })
+        .is_some();
     ui.ctx().accesskit_node_builder(response.id, |node| {
         node.set_has_popup(egui::accesskit::HasPopup::Menu);
         node.set_expanded(popup_open);
+        node.set_description(hint);
         node.set_value(level.clone());
     });
-    if response.hovered() && !popup_open && ui.input(|i| i.time_since_last_scroll() < 0.7) {
-        egui::Tooltip::for_widget(&response).show(|ui| {
-            ui.label(&level);
-        });
+    if response.hovered() && !popup_open {
+        if ui.input(|i| i.time_since_last_scroll() < 0.7) {
+            egui::Tooltip::for_widget(&response).show(|ui| {
+                ui.label(&level);
+            });
+        } else {
+            response.clone().on_hover_text(hint);
+        }
     }
-    popup.accessible_name(tl!("Paper colour")).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-        ui.set_min_width(150.0);
-        let mut warmth = next;
-        if ui.add(egui::Slider::new(&mut warmth, 0..=MAX_READING_WARMTH).text(tl!("Temperature"))).changed() {
-            action = Some(Action::Adjust(i32::from(warmth) - i32::from(next)));
-        }
-        ui.separator();
-        for (choice, label) in [
-            (ReadingAppearance::Original, tl!("Original paper")),
-            (ReadingAppearance::Warm, tl!("Warm paper")),
-            (ReadingAppearance::Dark, tl!("Dark paper")),
-        ] {
-            if ui.selectable_label(choice == mode, label).clicked() {
-                action = Some(Action::Select(choice));
-                ui.close();
-            }
-        }
-    });
     (response, action)
 }
 
