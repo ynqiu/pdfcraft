@@ -184,6 +184,7 @@ tracked = ["egui", "eframe"]
 unset_env = ["CRAFT_FONTS_DIR", "CRAFT_FONTS_REQUIRED", "CRAFT_I18N_DIR", "CRAFT_I18N_REQUIRED", "PDFCRAFT_REQUIRE_WINRES"]
 
 [patch."https://github.com/storytold/craft-libs"]
+craft-pages = { path = "vendor/craft-pages" }
 craft-ui-contract = { path = "vendor/craft-ui-contract" }
 
 # BEGIN port-kit framework patch
