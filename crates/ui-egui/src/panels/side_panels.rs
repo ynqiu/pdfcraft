@@ -1639,7 +1639,9 @@ mod tests {
         };
         let idle = fit_glyph(&h);
         h.get_by_role_and_label(Role::Button, "Fit to width").click();
-        h.run_steps(4);
+        // Apply the click and paint its feedback on the next frame. The harness clock
+        // advances a quarter second per frame, so four frames already pass the feedback.
+        h.run_steps(2);
         let view = &h.state().views[0];
         let wide = view.page_screen_rect(0).unwrap().width();
         let gutters = view.viewport_rect().width() - wide;
