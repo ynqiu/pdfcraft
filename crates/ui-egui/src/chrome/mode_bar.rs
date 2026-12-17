@@ -73,12 +73,12 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         let room = ui.available_rect_before_wrap();
         let tools = crate::side_panels::header_toolbar(app);
         let tools_width = if tools { DockGrid::rail(crate::hotbar::rail_cells(app)).resolved(&DockSizes::of_scope(ui)).width(u16::MAX) } else { 0.0 };
-        let field_width = if fields { super::view_rail::header_field_width(ui) + 2.0 * gap } else { 0.0 };
+        let view_width = if fields { super::view_rail::header_field_width(ui) + button_width + 3.0 * gap } else { 0.0 };
         // The end region contains search, panel controls and the toolbar editor.
         let panel_count = if header { 1 + usize::from(cfg!(not(target_arch = "wasm32"))) } else { 0 };
         let end_buttons = (panel_count + usize::from(tools)) as f32 * (button_width + gap);
         let frame = 2.0 * pad + env.tokens.space.gap.stack;
-        let compact_min = frame + mode_width + field_width + end_buttons + button_width;
+        let compact_min = frame + mode_width + view_width + end_buttons + button_width;
         let fold_tools = tools && room.width() < compact_min + tools_width + gap;
         let group_width = if fold_tools { button_width } else { tools_width };
         let required = compact_min + if tools { group_width + gap } else { 0.0 };
@@ -104,7 +104,7 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                     return;
                 }
                 if fields {
-                    super::view_rail::show_header_fields(app, ui);
+                    super::view_rail::show_header_controls(app, ui);
                 }
                 let dropped = if tools {
                     let dropped = editing_tools(app, ui, tools_width, fold_tools);

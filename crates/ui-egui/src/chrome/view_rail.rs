@@ -36,7 +36,7 @@ pub(super) fn header_field_width(ui: &Ui) -> f32 {
 
 const ZOOM_CELLS: f32 = 1.75;
 
-pub(super) fn show_header_fields(app: &mut PdfCraftApp, ui: &mut Ui) {
+pub(super) fn show_header_controls(app: &mut PdfCraftApp, ui: &mut Ui) {
     controls(app, ui, Placement::Header);
 }
 
@@ -147,6 +147,10 @@ fn controls(app: &mut PdfCraftApp, ui: &mut Ui, placement: Placement) {
     if let Some(edited) = field.view.committed() {
         view.apply_canvas_view(edited);
     }
+    IconButton::command(IconId::new("move-horizontal"), "view.zoom.fit_width")
+        .label(crate::commands::control_label("view.zoom.fit_width"))
+        .selected(view.fit() == crate::canvas::Fit::Width)
+        .show(ui);
 
     if placement == Placement::Header {
         return;

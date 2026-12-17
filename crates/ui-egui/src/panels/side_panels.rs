@@ -1605,6 +1605,56 @@ mod tests {
     }
 
     #[test]
+    fn the_header_fit_to_width_button_follows_zoom_and_tracks_the_window() {
+        use crate::canvas::Fit;
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::NodeT as _;
+
+        let mut h = editing_toolbar();
+        let ctx = h.ctx.clone();
+        h.state_mut().set_left_open(false);
+        h.state_mut().set_option(&ctx, "zoom", "50").unwrap();
+        h.run_steps(4);
+
+        let assert_beside_zoom = |h: &Harness<'_, PdfCraftApp>| {
+            let button = h.get_by_role_and_label(Role::Button, "Fit to width").rect();
+            let zoom = h.get_by_role_and_label(Role::SpinButton, "Zoom").rect();
+            assert!(
+                zoom.y_range().contains(button.center().y) && (0.0..button.width()).contains(&(button.left() - zoom.right())),
+                "{zoom:?} {button:?}"
+            );
+            assert!(h.ctx.content_rect().contains_rect(button));
+        };
+        assert_beside_zoom(&h);
+        h.get_by_role_and_label(Role::Button, "Fit to width").click();
+        h.run_steps(4);
+        let view = &h.state().views[0];
+        let wide = view.page_screen_rect(0).unwrap().width();
+        let gutters = view.viewport_rect().width() - wide;
+        assert_eq!(view.fit(), Fit::Width);
+        assert_eq!(h.get_by_role_and_label(Role::Button, "Fit to width").accesskit_node().is_selected(), Some(true));
+
+        h.set_size(egui::vec2(crate::MIN_WINDOW_SIZE[0], 800.0));
+        h.run_steps(6);
+        assert_beside_zoom(&h);
+        let view = &h.state().views[0];
+        let narrow = view.page_screen_rect(0).unwrap().width();
+        assert!(narrow < wide && narrow <= view.viewport_rect().width());
+        assert!((view.viewport_rect().width() - narrow - gutters).abs() <= 1.0, "resizing should preserve the side margins");
+
+        h.get_by_role_and_label(Role::SpinButton, "Zoom").click();
+        h.run_steps(2);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.run_steps(1);
+        h.get_by_role_and_label(Role::SpinButton, "Zoom").type_text("75");
+        h.run_steps(1);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(3);
+        assert_eq!((h.state().views[0].fit(), h.state().views[0].zoom()), (Fit::None, 0.75));
+        assert_ne!(h.get_by_role_and_label(Role::Button, "Fit to width").accesskit_node().is_selected(), Some(true));
+    }
+
+    #[test]
     fn keyboard_focus_and_active_annotation_tool_are_visibly_distinct() {
         use egui::accesskit::Role;
         use egui_kittest::kittest::NodeT as _;
