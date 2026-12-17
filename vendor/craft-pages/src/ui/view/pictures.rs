@@ -10,10 +10,11 @@ use craft_ui::canvas::DetailPlan;
 use craft_ui::canvas::PixelRect;
 use craft_ui::contract::{Access, Common, Component, Cx, DisabledLook, MeasureCx, NoValue, Outcome, PaintUi, Role};
 use craft_ui::primitives::textures::{
-    Priority, StateLook, TextureState, TextureStoreOptions, ThumbPaint, ThumbRequest, ThumbnailOptions, Thumbnails, texture_side,
+    Priority, Revision, StateLook, TextureState, TextureStoreOptions, ThumbPaint, ThumbRequest, ThumbnailOptions, Thumbnails, texture_side,
 };
 use craft_ui::style::{ComponentStyle, DataColor, StyleCx};
 use egui::{Context, Id, Rect, Response, Vec2, pos2};
+use std::collections::BTreeMap;
 
 /// The options of the page view's picture stores: textures up to the context's side, kept as pages are.
 pub(super) fn picture_options(ctx: &Context) -> ThumbnailOptions {
@@ -174,6 +175,8 @@ pub(super) struct PagePictures<'a> {
     // The page store's hold is set where its requests are, in the view's pass, so only the detail hold is a prop.
     #[prop]
     hold_detail: bool,
+    #[prop]
+    detail_regions: Option<&'a mut ShownDetails>,
     /// The description of the text under the pages.
     #[prop]
     describer: Option<&'a dyn AccessDescriber>,
@@ -181,7 +184,7 @@ pub(super) struct PagePictures<'a> {
 
 impl<'a> PagePictures<'a> {
     pub(super) fn new(source: &'a dyn PageSource, pages: &'a [PlacedPage], owner: Id, paper: DataColor) -> Self {
-        PagePictures { common: Common::new(), source, pages, owner, paper, hold_detail: false, describer: None }
+        PagePictures { common: Common::new(), source, pages, owner, paper, hold_detail: false, detail_regions: None, describer: None }
     }
 }
 
@@ -217,6 +220,9 @@ impl Component for PagePictures<'_> {
         let side = texture_side(&ctx);
         let (thumbs, details) = page_stores(&ctx, self.owner, picture_options(&ctx));
         details.hold(self.hold_detail);
+        let mut transient = BTreeMap::new();
+        let regions = self.detail_regions.as_deref_mut().unwrap_or(&mut transient);
+        regions.retain(|page, _| self.pages.binary_search_by_key(page, |placed| placed.page).is_ok());
         let ppp = painter.pixels_per_point();
         let paint = ThumbPaint::default().paper(self.paper).states(StateLook::Captioned);
         for placed in self.pages {
@@ -225,12 +231,40 @@ impl Component for PagePictures<'_> {
                 .intersect(inside);
             painter.painter = base.with_clip_rect(band);
             thumbs.paint(&painter, placed.rect, &placed.picture, &paint);
-            if let Some(detail) = Detail::of(placed.rect, band, side, ppp) {
-                let state = details.state(&ctx, self.source, &placed.page, &detail.request, Priority::VISIBLE);
-                // Only a picture of this region: another region's stand-in would sit in the wrong place.
+            let detail = Detail::of(placed.rect, band, side, ppp);
+            if detail.is_none() && !regions.contains_key(&placed.page) {
+                continue;
+            }
+            let appearance = self.source.page_appearance_revision(placed.page);
+            if let Some(Detail { uv, request }) = detail {
+                let state = details.state(&ctx, self.source, &placed.page, &request, Priority::VISIBLE);
                 if matches!(state, TextureState::Ready(_)) {
-                    details.paint(&painter, detail.rect, &state, &paint);
+                    details.paint(&painter, region_rect(placed.rect, uv), &state, &paint);
+                    if let Some((appearance, revision)) = appearance.zip(details.cache().resident_revision(&ctx, &placed.page)) {
+                        regions.insert(placed.page, ShownDetail { uv, appearance, revision });
+                    } else {
+                        regions.remove(&placed.page);
+                    }
+                    continue;
                 }
+                if !matches!(state, TextureState::Loading { .. }) {
+                    regions.remove(&placed.page);
+                    continue;
+                }
+            } else if !matches!(placed.picture, TextureState::Loading { .. }) {
+                // At a lower zoom a ready whole-page texture already has native resolution.
+                regions.remove(&placed.page);
+                continue;
+            }
+            if let Some(previous) = regions.get(&placed.page)
+                && Some(previous.appearance) == appearance
+                && let state @ TextureState::Ready(_) = details.cache().state(&ctx, &placed.page, previous.revision)
+            {
+                // The old tile follows the same PDF rectangle as the page grows or moves. The
+                // page clip above leaves the base visible everywhere outside that tile.
+                details.paint(&painter, region_rect(placed.rect, previous.uv), &state, &paint);
+            } else {
+                regions.remove(&placed.page);
             }
         }
     }
@@ -253,8 +287,22 @@ impl Component for PagePictures<'_> {
 /// The picture of the part of a page in view, for a page larger than the texture side.
 struct Detail {
     request: ThumbRequest,
-    /// Where the part goes on screen.
-    rect: Rect,
+    uv: Rect,
+}
+
+/// Only the location and revision of the texture still owned by the bounded store.
+#[derive(Clone, Debug)]
+pub(super) struct ShownDetail {
+    uv: Rect,
+    revision: Revision,
+    appearance: Revision,
+}
+
+pub(super) type ShownDetails = BTreeMap<usize, ShownDetail>;
+
+fn region_rect(page: Rect, uv: Rect) -> Rect {
+    let at = |f: egui::Pos2| pos2(page.min.x + f.x * page.width(), page.min.y + f.y * page.height());
+    Rect::from_min_max(at(uv.min), at(uv.max))
 }
 
 impl Detail {
@@ -284,7 +332,6 @@ impl Detail {
         let part = Rect::from_min_max(pos2(r.x0 as f32 / w, r.y0 as f32 / h), pos2(r.x1 as f32 / w, r.y1 as f32 / h));
         let longest = r.width().max(r.height()).unsigned_abs().div_ceil(plan.factor);
         let request = ThumbRequest::for_cell(longest as f32 / ppp, ppp).region(part);
-        let at = |f: egui::Pos2| pos2(page.min.x + f.x * page.width(), page.min.y + f.y * page.height());
-        Some(Detail { request, rect: Rect::from_min_max(at(part.min), at(part.max)) })
+        Some(Detail { request, uv: part })
     }
 }

@@ -31,7 +31,7 @@ use craft_ui::canvas::{
     PasteboardOutput, Rulers, Snap, ToolPass, ToolRegion, canvas_space, pixel_aligned, tool_pass, with_canvas_space,
 };
 use craft_ui::contract::{Bind, BodyCx, Held, Props as _, Show as _, ShowContainer as _};
-use craft_ui::primitives::textures::{Priority, TextureState, TextureStatistics, ThumbRequest, ThumbSource};
+use craft_ui::primitives::textures::{Priority, Revision, TextureState, TextureStatistics, ThumbRequest, ThumbSource};
 use craft_ui::primitives::{EditorPurpose, PaintSlot};
 use craft_ui::runtime::env::{Env, Label};
 use craft_ui::runtime::focus::{EditSet, NudgeMods};
@@ -71,6 +71,13 @@ pub trait PageSource: ThumbSource<usize> {
         None
     }
 
+    /// Identifies the displayed content of this page independently of zoom and crop. Sources that
+    /// include the document identity, edits, orientation and display colours in this revision
+    /// can reuse a sharp visible region while the next resolution renders.
+    fn page_appearance_revision(&self, _page: usize) -> Option<Revision> {
+        None
+    }
+
     /// The page's label ("iv", "A-3"; PDF page labels, section numbering): what the page box, thumbnails and the
     /// accessibility tree call it. 1-based number by default.
     fn page_label(&self, page: usize) -> String {
@@ -105,7 +112,8 @@ pub struct PageViewState {
     /// and its renders; the view keeps it so views that follow each other ([`SyncedViews`](super::SyncedViews))
     /// agree on it. Each pass turns any other value into one of the four (`450` is `90`), so a caller may add `90`
     /// to the value it reads. A pass that finds the rotation, `display`, `continuous`, `cover` or `fit` other than
-    /// the layout it placed last keeps the current page in view, as a go-to to its top.
+    /// the layout it placed last keeps the current page in view, as a go-to to its top. Leaving a fit for a manual
+    /// zoom instead preserves the point the reader was looking at.
     pub rotation: u16,
     /// Where the next pass takes the view. A pass with no pointer zoom takes it and clears it; while a pointer zoom
     /// runs (a wheel or pinch zoom, or its ease still arriving on screen) each pass places it again at the new scale
@@ -955,8 +963,19 @@ impl Seen {
 #[derive(Clone, Debug, Default)]
 struct Memory {
     discrete_thumb: Option<ThumbPosition>,
+    detail_regions: pictures::ShownDetails,
     layout: Option<(LayoutKey, Arc<Placed>)>,
     offset: Option<(f64, f64)>,
+    clamped_zoom: Option<ClampedZoom>,
+}
+
+/// A wheel gesture can start while the paper must stay centred. Retain the offset the pointer
+/// requested, so its next zoom step can recover the same page point when the paper grows to fit it.
+#[derive(Clone, Copy, Debug)]
+struct ClampedZoom {
+    pointer: egui::Pos2,
+    requested: (f64, f64),
+    time: f64,
 }
 
 /// The mapping between the layout's screen points and the canvas view's document units: the view shows the shown
@@ -1103,6 +1122,14 @@ fn run_pass(
     // view where it was, unless the app moved the view or asked for a go-to in the same breath.
     // A new room (a resized window, a panel opened beside the view) keeps the current page's top where it was instead.
     let unmoved = mem.offset == Some(state.offset);
+    if mem.clamped_zoom.is_some()
+        && (!unmoved
+            || state.go_to.is_some()
+            || previous.as_ref().map(|(key, _)| key) != build.cache.borrow().as_ref().map(|(key, _)| key)
+            || wheel.is_some_and(|w| matches!(w.phase, craft_behavior::WheelPhase::Start | craft_behavior::WheelPhase::Cancel)))
+    {
+        mem.clamped_zoom = None;
+    }
     if let Some((key, previous)) = previous.filter(|(_, p)| !scale_settled(p.scale, geo.scale)).filter(|_| unmoved && state.go_to.is_none()) {
         let room = (key.viewport.width, key.viewport.height);
         let centred = centred_offset(&previous, &geo, state.offset, room, (vw, vh));
@@ -1138,9 +1165,19 @@ fn run_pass(
                 rect.center() + Vec2::new(fixed.x as f32, fixed.y as f32)
             }
         };
+        let now = ui.input(|i| i.time);
+        if space.zoom_anchor().is_some()
+            && let Some(anchor) = mem.clamped_zoom
+            && anchor.pointer == pointer
+            && now - anchor.time < craft_behavior::GESTURE_GAP
+        {
+            state.offset = anchor.requested;
+        }
         geo = zoom_about(build, &mut state, &geo, rect, pointer, target.zoom / given.zoom);
         let (xs, ys) = (offset_range(geo.doc.x0, geo.doc.x1, vw), geo.y_range(vh));
-        state.offset = (state.offset.0.clamp(xs.0, xs.1), state.offset.1.clamp(ys.0, ys.1));
+        let requested = state.offset;
+        state.offset = (requested.0.clamp(xs.0, xs.1), requested.1.clamp(ys.0, ys.1));
+        mem.clamped_zoom = (requested != state.offset && space.zoom_anchor().is_some()).then_some(ClampedZoom { pointer, requested, time: now });
         want = state.offset;
     } else {
         // The canvas was given the view the pass started with, so its change of it is the pan; the state's offset
@@ -1161,17 +1198,17 @@ fn run_pass(
     // through it immediately so the new page size and its placement change in the same frame.
     // An animated canvas keeps drawing its easing view until it lands.
     let anchored = state.offset != started.offset;
-    let (drawn, drawn_frame, mut shown) = if (zooming || anchored) && !space.easing() {
+    let (drawn, drawn_frame, mut settled, mut shown) = if (zooming || anchored) && !space.easing() {
         let frame = Frame::of(&geo);
         let (xs, ys) = (offset_range(geo.doc.x0, geo.doc.x1, vw), geo.y_range(vh));
         let offset = (want.0.clamp(xs.0, xs.1), want.1.clamp(ys.0, ys.1));
         let mut view = frame.view(rect, offset, geo.scale / SCREEN_POINTS_PER_POINT);
         // As the canvas places a given view: in its own rect (inside the rulers), about the same centre.
         view.rect = target.rect;
-        let view = if shown == target { view } else { pixel_aligned(view, ui.ctx().pixels_per_point()) };
-        (Arc::clone(&geo), frame, view)
+        let shown = if shown == target { view } else { pixel_aligned(view, ui.ctx().pixels_per_point()) };
+        (Arc::clone(&geo), frame, view, shown)
     } else {
-        (drawn, drawn_frame, shown)
+        (drawn, drawn_frame, target, shown)
     };
 
     // Not continuous, the wheel turns the page at the row's edge. The edge is read at the offset the pass started
@@ -1226,6 +1263,7 @@ fn run_pass(
     let pre_shapes = slot.take_after(ui.ctx());
     if let Some(view) = tool_view {
         space.set_view(view);
+        settled = view;
         shown = space.view;
         if (view.zoom - drawn_frame.zoom).abs() > drawn_frame.zoom * 1e-9 {
             state.fit = Fit::None;
@@ -1235,6 +1273,14 @@ fn run_pass(
         want = Frame::of(&geo).offset_of(view.center, vw, vh);
     }
 
+    // The page frames use the origin of the layout drawn this pass. Give the pasteboard that
+    // same camera, including when zooming changes the origin at the edge of the paper.
+    if settled != space.target() {
+        space.set_view(settled);
+    }
+    space.view = shown;
+    let mut document = drawn_frame.document(&drawn);
+    space = space.with_document(Some(document));
     with_canvas_space(ui, space, |ui| {
         // The pasteboard and the pictures are drawn through the view the canvas shows; a zoom still
         // under way draws the layout the view was made for, scaled. A pointer zoom runs while the canvas zooms this pass
@@ -1292,15 +1338,14 @@ fn run_pass(
         let slot = PaintSlot::reserve(&ui.painter_at(cx.rect));
         // The bars edit the view the state keeps, the canvas's settled one: the view on screen is pixel aligned, and a
         // drag handed it back would differ from the drag's own value and cancel it.
-        let mut document = drawn_frame.document(&drawn);
-        let mut bar_view = target;
+        let mut bar_view = settled;
         let scroll_rows = &drawn.scroll_rows;
         let discrete = scroll_rows.len() > 1;
         let row_index = scroll_rows.partition_point(|row| row.page <= state.current).saturating_sub(1);
         if discrete {
             let row = &scroll_rows[row_index];
             let (lo, hi) = drawn.y_range(vh);
-            let top = drawn_frame.offset_of(target.center, vw, vh).1.clamp(lo, hi);
+            let top = drawn_frame.offset_of(bar_view.center, vw, vh).1.clamp(lo, hi);
             let last = scroll_rows.last().expect("multiple spreads");
             document.height = (last.start + last.overflow + vh) / bar_view.zoom;
             let aligned = row.start + top - lo;
@@ -1367,8 +1412,10 @@ fn run_pass(
         let bar_shapes = slot.take_after(&ctx);
 
         // The part in view waits while the view zooms or moves.
-        let pictures =
-            PagePictures::new(source, &pages, cx.id, paper).label(words.text.clone()).hold_detail(pointer_zoom || travel != 0.0 || bar_drag);
+        let pictures = PagePictures::new(source, &pages, cx.id, paper)
+            .label(words.text.clone())
+            .hold_detail(pointer_zoom || travel != 0.0 || bar_drag)
+            .detail_regions(&mut mem.detail_regions);
         match describer {
             Some(describer) => pictures.describer(describer).show_at(ui, cx.rect),
             None => pictures.show_at(ui, cx.rect),
@@ -1508,6 +1555,9 @@ impl Pending {
         let (xs, ys) = (offset_range(geo.doc.x0, geo.doc.x1, vw), geo.y_range(vh));
         let offset = (want.0.clamp(xs.0, xs.1), want.1.clamp(ys.0, ys.1));
         state.offset = offset;
+        if went || seen.scrolled || (!pointer_zoom && mem.offset != Some(offset)) {
+            mem.clamped_zoom = None;
+        }
         if state.continuous && count > 0 && !went && mem.offset.is_some_and(|last| last != offset) {
             state.current = shown_most(&geo.layout, state.current, offset.1, vh);
         }
@@ -1903,12 +1953,12 @@ struct LayoutKey {
 
 impl LayoutKey {
     /// Whether `state` shows the pages otherwise than this layout: its display, continuous, cover, fit or rotation
-    /// differ. The zoom and the page gaps are not among them: a new zoom keeps the point at the centre instead.
+    /// differ. Leaving a fit for a manual zoom keeps the point at the centre instead.
     fn display_differs(&self, state: &PageViewState) -> bool {
         self.options.display != state.display
             || self.options.continuous != state.continuous
             || self.options.cover != state.cover
-            || self.fit != state.fit
+            || (self.fit != state.fit && state.fit != Fit::None)
             || self.rotation != state.rotation
     }
 }

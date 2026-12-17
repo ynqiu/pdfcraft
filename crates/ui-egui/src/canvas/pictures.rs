@@ -205,12 +205,16 @@ impl<'a> DocPages<'a> {
         self
     }
 
-    fn revision_of(&self, page: usize, request: &ThumbRequest, print: Option<bool>) -> Revision {
+    fn appearance_revision(&self, page: usize, print: Option<bool>) -> Revision {
         let generation = self.revisions.map_or((self.generation, 0), |r| r.of(page));
+        let colors = self.config.reading_colors.params.filter(|_| print.is_none()).map(|p| (p.text, p.background, p.only_black, p.line_art));
+        Revision::of(&(self.id, page, generation, self.rotation, print, self.screen_palette(print), colors))
+    }
+
+    fn revision_of(&self, page: usize, request: &ThumbRequest, print: Option<bool>) -> Revision {
         let region = request.region.map(|r| [r.min.x.to_bits(), r.min.y.to_bits(), r.max.x.to_bits(), r.max.y.to_bits()]);
         let scale = self.native_raster(page, request).map(|(scale, _)| scale.to_bits());
-        let colors = self.config.reading_colors.params.filter(|_| print.is_none()).map(|p| (p.text, p.background, p.only_black, p.line_art));
-        Revision::of(&(self.id, generation, request.side, region, scale, self.rotation, print, self.screen_palette(print), colors))
+        Revision::of(&(self.appearance_revision(page, print), request.side, region, scale))
     }
 
     /// The reader's picture and its placement share a device-pixel grid. Thumbnail requests round
@@ -303,6 +307,10 @@ impl<'a> DocPages<'a> {
 }
 
 impl PageSource for DocPages<'_> {
+    fn page_appearance_revision(&self, page: usize) -> Option<Revision> {
+        Some(self.appearance_revision(page, None))
+    }
+
     fn page_revision(&self, page: usize) -> Option<PageRevision> {
         let (document, page) = self.revisions?.of(page);
         Some(PageRevision { document, page })

@@ -302,6 +302,31 @@ fn page_gaps_default_survives_restart_and_applies_to_new_documents() {
     assert!(h.set_option("page-gaps", "invalid").is_err());
 }
 
+/// The first eased wheel frame can change the paper's layout origin before the pointer reaches the page edge.
+#[test]
+fn wheel_zoom_paints_the_surround_outside_the_actual_page_edge() {
+    let _gpu = gpu();
+    let mut h = harness_stepping(1.0 / 60.0, &[("layout", "continuous"), ("page", "2"), ("theme", "light"), ("animation_effects", "on")]);
+    h.set_size(egui::vec2(936.0, 760.0));
+    h.set_option("zoom", "175").unwrap();
+    h.run_steps(8);
+    let viewport = h.state().views[0].viewport_rect();
+    let anchor = viewport.center() + egui::vec2(viewport.width() / 5.0, 0.0);
+    h.hover_at(anchor);
+    h.run_steps(2);
+    command_wheel_notch(&mut h, 1.0);
+    h.step();
+    let page = rect(&h, 1).expect("the page under the pointer is visible");
+    let y = anchor.y;
+    let inside = egui::pos2(page.left() + 16.0, y);
+    let outside = egui::pos2(page.left() - 16.0, y);
+    assert!(page.contains(inside) && viewport.contains(outside));
+    let ppp = h.ctx.pixels_per_point();
+    let image = h.render().expect("renders the first wheel frame");
+    let pixel = |at: egui::Pos2| image.get_pixel((at.x * ppp) as u32, (at.y * ppp) as u32);
+    assert_ne!(pixel(outside), pixel(inside), "the moving paper must end where the page content ends");
+}
+
 /// The real menu action removes gutters, shadows and outlines from the seam pixels.
 #[test]
 fn page_gaps_menu_joins_pages_without_a_shadow_at_the_seam() {
@@ -911,6 +936,102 @@ fn actual_size_fit_width_and_fit_page() {
     let (r, vp) = (rect(&h, 0).expect("page 1"), h.state().views[0].viewport_rect());
     assert!(r.height() <= vp.height() && r.height() > vp.height() * 0.85, "fit page: page {} in viewport {}", r.height(), vp.height());
     assert!(r.width() < vp.width(), "a portrait page fits by height");
+}
+
+fn command_wheel_notch(h: &mut Harness<'static, PdfCraftApp>, delta: f32) {
+    h.event(egui::Event::MouseWheel {
+        unit: MouseWheelUnit::Line,
+        delta: egui::vec2(0.0, delta),
+        phase: TouchPhase::Move,
+        modifiers: Modifiers { mac_cmd: true, command: true, ..Modifiers::NONE },
+        source: egui::MouseWheelSource::Wheel,
+    });
+}
+
+#[test]
+fn command_wheel_keeps_its_original_page_point_as_the_paper_starts_to_overflow() {
+    let mut h = harness_stepping(1.0 / 60.0, &[("layout", "continuous"), ("page", "2"), ("animation_effects", "on")]);
+    h.set_size(egui::vec2(936.0, 760.0));
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Num2);
+    h.run_steps(5);
+    let viewport = h.state().views[0].viewport_rect();
+    let pointer = viewport.center() + egui::vec2(viewport.width() / 6.0, -40.0);
+    h.hover_at(pointer);
+    h.run_steps(2);
+    let initial = rect(&h, 1).unwrap();
+    assert!(initial.contains(pointer) && initial.width() < viewport.width());
+    let page_point = (pointer - initial.min) / initial.size();
+    for delta in [1.0, -1.0] {
+        for frame in 0..48 {
+            if matches!(frame, 0 | 4 | 8) {
+                command_wheel_notch(&mut h, delta);
+            }
+            h.step();
+            let page = rect(&h, 1).expect("the same page stays under the pointer");
+            let left_at_pointer = pointer.x - page_point.x * page.width();
+            let expected_left = if page.width() <= viewport.width() {
+                viewport.center().x - page.width() / 2.0
+            } else {
+                left_at_pointer.clamp(viewport.right() - page.width(), viewport.left())
+            };
+            let point = page.min + page_point * page.size();
+            assert!((page.left() - expected_left).abs() <= 1.0, "paper x {}, expected {expected_left} at width {}", page.left(), page.width());
+            assert!((point.y - pointer.y).abs() <= 1.0, "vertical anchor moved from {} to {}", pointer.y, point.y);
+        }
+        let width = rect(&h, 1).unwrap().width();
+        if delta > 0.0 {
+            assert!(width > viewport.width(), "zoom in crossed the fit boundary");
+        } else {
+            assert!((width - initial.width()).abs() <= 1.0, "reversing the wheel restores the starting scale");
+        }
+    }
+}
+
+#[test]
+fn command_wheel_uses_the_new_reading_point_after_pointer_movement_or_scrolling() {
+    let mut h = harness_stepping(1.0 / 60.0, &[("layout", "continuous"), ("zoom", "500"), ("page", "2"), ("animation_effects", "on")]);
+    let center = h.state().views[0].viewport_rect().center();
+    let second = center + egui::vec2(130.0, -70.0);
+    for (pointer, scroll_first) in [(center, false), (second, false), (second, true)] {
+        h.hover_at(pointer);
+        h.step();
+        if scroll_first {
+            h.run_steps(40);
+            let old_top = rect(&h, 1).unwrap().top();
+            h.event(wheel(MouseWheelUnit::Point, -80.0, TouchPhase::Move));
+            h.run_steps(40);
+            assert!(rect(&h, 1).unwrap().top() < old_top);
+        }
+        let start = rect(&h, 1).unwrap();
+        let page_point = (pointer - start.min) / start.size();
+        command_wheel_notch(&mut h, 1.0);
+        for _ in 0..3 {
+            h.step();
+            let page = rect(&h, 1).unwrap();
+            let drift = page.min + page_point * page.size() - pointer;
+            assert!(drift.length() <= 1.5, "the point under the new wheel event moved by {drift:?}");
+        }
+    }
+}
+
+#[test]
+fn command_zoom_leaving_fit_width_keeps_the_reading_point_in_the_middle() {
+    let mut h = harness_stepping(1.0 / 60.0, &[("layout", "continuous"), ("page", "2")]);
+    h.set_size(egui::vec2(936.0, 760.0));
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Num2);
+    h.run_steps(5);
+    let center = h.state().views[0].viewport_rect().center();
+    let initial = rect(&h, 1).unwrap();
+    assert!(initial.contains(center));
+    let page_point = (center - initial.min) / initial.size();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Equals);
+    for _ in 0..12 {
+        h.step();
+        let page = rect(&h, 1).unwrap();
+        let drift = page.min + page_point * page.size() - center;
+        assert!(drift.length() <= 1.5, "leaving fit width moved the reading point by {drift:?}");
+    }
+    assert!(rect(&h, 1).unwrap().width() > initial.width(), "the zoom shortcut enlarged the paper");
 }
 
 #[test]
@@ -1884,26 +2005,7 @@ fn required_fields_get_a_red_border_when_highlighting() {
 #[test]
 fn page_raster_maps_one_to_one_onto_screen_pixels() {
     let _gpu = gpu();
-    // Fine vertical and horizontal lines (0.5 pt every 1.7 pt) fill most of a 300×400 pt page.
-    let mut content = String::from("0 g\n");
-    for i in 0..140 {
-        let v = 30.0 + 1.7 * i as f32;
-        content.push_str(&format!("{v} 40 0.5 320 re 30 {v} 240 0.5 re\n"));
-    }
-    content.push_str("f\n");
-    let pdf = format!(
-        "%PDF-1.7
-1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
-2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
-3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Contents 4 0 R >> endobj
-4 0 obj << /Length {} >> stream
-{content}
-endstream endobj
-trailer << /Root 1 0 R >>
-%%EOF",
-        content.len()
-    )
-    .into_bytes();
+    let pdf = lined_page();
     for ppp in [1.0, 2.0] {
         let bytes = pdf.clone();
         let mut h = Harness::builder().with_size(egui::vec2(1000.0, 800.0)).with_pixels_per_point(ppp).build_eframe(move |cc| {
@@ -1920,6 +2022,93 @@ trailer << /Root 1 0 R >>
         });
         let (mean, worst) = compare_page_with_raster(&mut h, &pdf, 0.87);
         assert!(mean < 1.0 && worst < 16, "{ppp} px/pt: the page on screen differs from its raster: mean {mean:.2}, max {worst}");
+    }
+}
+
+/// Fine vertical and horizontal rules rendered from this test's own PDF drawing commands.
+fn lined_page() -> Vec<u8> {
+    // Fine vertical and horizontal lines (0.5 pt every 1.7 pt) fill most of a 300×400 pt page.
+    let mut content = String::from("0 g\n");
+    for i in 0..140 {
+        let v = 30.0 + 1.7 * i as f32;
+        content.push_str(&format!("{v} 40 0.5 320 re 30 {v} 240 0.5 re\n"));
+    }
+    content.push_str("f\n");
+    format!(
+        "%PDF-1.7
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Contents 4 0 R >> endobj
+4 0 obj << /Length {} >> stream
+{content}
+endstream endobj
+trailer << /Root 1 0 R >>
+%%EOF",
+        content.len()
+    )
+    .into_bytes()
+}
+
+#[test]
+fn wheel_zoom_keeps_visible_detail_registered_to_the_magnified_grid() {
+    let mut h = Harness::builder().with_size(egui::vec2(1000.0, 720.0)).with_pixels_per_point(2.0).with_step_dt(1.0 / 60.0).build_eframe(|cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let mut app = crate::control::new_app();
+        app.open_bytes(&cc.egui_ctx, "grid.pdf", None, lined_page()).unwrap();
+        for (key, value) in [("left", "closed"), ("panel", "none"), ("zoom", "300")] {
+            app.set_option(&cc.egui_ctx, key, value).unwrap();
+        }
+        app
+    });
+    h.input_mut().max_texture_side = Some(2048);
+    h.run_steps(4);
+    h.state_mut().views[0].view.offset = (100.0, 340.0);
+    let pointer = h.state().views[0].viewport_rect().center() + egui::vec2(95.0, -60.0);
+    h.hover_at(pointer);
+    let pictures = |h: &Harness<'_, PdfCraftApp>| {
+        h.output()
+            .shapes
+            .iter()
+            .filter_map(|clipped| {
+                let egui::Shape::Mesh(mesh) = &clipped.shape else { return None };
+                let rect = mesh.calc_bounds();
+                (mesh.texture_id != egui::TextureId::default() && clipped.clip_rect.contains(pointer) && rect.contains(pointer))
+                    .then_some((mesh.texture_id, rect))
+            })
+            .collect::<Vec<_>>()
+    };
+    let wheel = || egui::Event::MouseWheel {
+        unit: MouseWheelUnit::Line,
+        delta: egui::vec2(0.0, 1.0),
+        phase: TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: Modifiers::COMMAND,
+    };
+    for invalidate in ["palette", "orientation"] {
+        h.run_steps(40);
+        assert!(crate::support::step_until(&mut h, |h| pictures(h).len() == 2), "the grid has a backdrop and a sharper visible region");
+        let (_, page_before) = pictures(&h)[0];
+        let (texture, region_before) = pictures(&h)[1];
+        h.event(wheel());
+        h.step();
+        let shown = pictures(&h);
+        let (_, page_after) = shown[0];
+        assert!(page_after.width() > page_before.width());
+        let (_, region_after) = shown.iter().find(|(id, _)| *id == texture).expect("sharp grid region stays visible during the notch");
+        for (before, after) in [(region_before.min, region_after.min), (region_before.max, region_after.max)] {
+            let uv = (before - page_before.min) / page_before.size();
+            let expected = page_after.min + uv * page_after.size();
+            assert!(expected.distance(after) * h.ctx.pixels_per_point() <= 2.0, "tile corner moved off its PDF position");
+        }
+
+        if invalidate == "palette" {
+            h.set_option("reading-colors", "dark").unwrap();
+        } else {
+            assert!(h.execute("view.rotate.cw"));
+        }
+        h.event(wheel());
+        h.step();
+        assert!(pictures(&h).iter().all(|(id, _)| *id != texture), "old tile must not appear after {invalidate}");
     }
 }
 

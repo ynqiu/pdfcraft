@@ -471,6 +471,12 @@ impl<K: TextureKey> TextureStore<K> {
         self.with(ctx, |inner| inner.state(key, revision, frame))
     }
 
+    /// The revision currently resident for this key. An in-place upload may reuse the same texture
+    /// ID for a different image; callers that remember a crop can check its revision with `state`.
+    pub fn resident_revision(&self, ctx: &Context, key: &K) -> Option<Revision> {
+        self.with(ctx, |inner| inner.entries.get(key).map(|entry| entry.revision))
+    }
+
     /// Stores `image` as `key`'s picture at `revision` and returns it: in place when the key has a texture (same
     /// id), else a new texture with the store's filter. Reduced first when past `texture_side`. Counts as an upload
     /// this frame, marks the entry seen, then evicts. The image is sRGBA as egui's `ColorImage` holds it (built
