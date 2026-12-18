@@ -43,7 +43,9 @@ pub(crate) fn measure(style: &dyn StyleView, input: &MeasureIn<'_>, content: Vec
         _ => metrics.min_size,
     };
     let mut size = padded(style, content + extent, resolved).max(floor);
-    if input.proposal == Proposal::Min && let Some(elision) = resolved.elision {
+    if input.proposal == Proposal::Min
+        && let Some(elision) = resolved.elision
+    {
         size.x = size.x.min(elision.min_width.max(floor.x));
     }
     if input.proposal != Proposal::Min && sizing != Some(Sizing::Content) {
