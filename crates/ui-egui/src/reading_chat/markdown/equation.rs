@@ -797,7 +797,7 @@ mod tests {
             for (source, needs_scroll) in [(matrix, true), (r"\sqrt{x}", false)] {
                 ui.push_id(source, |ui| {
                     ui.set_width(width);
-                    let scroll_id = ui.make_persistent_id(ui.next_auto_id());
+                    let scroll_id = ui.make_persistent_id(egui::IdSalt::new(ui.next_auto_id()));
                     let shown = show(ui, source, true, 16.);
                     assert!(shown.rect.width() <= width + 1. && ui.min_rect().width() <= width + 1.);
                     assert_eq!(egui::scroll_area::State::load(ui.ctx(), scroll_id).is_some(), needs_scroll);
