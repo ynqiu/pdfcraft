@@ -18,7 +18,9 @@ use craft::ui::contract::{
 use craft::ui::layout_components::Row;
 use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::popover::Popover;
+use craft::ui::runtime::env::Env;
 use craft::ui::runtime::windows::{self, WindowAction, WindowHost};
+use craft::ui::style::rgba_color;
 use craft::ui::tabs::{Tab, TabStrip, TabStripOutput, TabWords};
 use craft::window::policy::Frame;
 
@@ -106,6 +108,19 @@ pub(crate) fn strip(app: &mut PdfCraftApp, ui: &mut egui::Ui, place: Place) {
 
     let shown = show_strip_row(ui, place, entries.len(), make_strip, show_strip);
     let Ok(output) = shown else { return };
+    if let Some(selected @ StripTab::View(_)) = selected
+        && let Some((_, rect)) = output.tab_rects.iter().find(|(key, _)| *key == selected)
+    {
+        let tokens = &Env::of(ui).tokens;
+        let painter = ui.painter().with_clip_rect(output.response.response.rect);
+        // The native tab already owns its text, hit area and focus ring. A light wash and a
+        // bottom edge mark the shown document without moving any tab or its close button.
+        let face = rect.shrink(tokens.stroke.thin);
+        painter.rect_filled(face, tokens.shape.radius.control, rgba_color(tokens.color.text.normal).gamma_multiply(0.07));
+        let edge = face.shrink2(egui::vec2(tokens.space.pad.regular, 0.0));
+        let y = edge.bottom() - tokens.stroke.thin;
+        painter.hline(edge.x_range(), y, egui::Stroke::new(tokens.stroke.thin, rgba_color(tokens.color.text.muted).gamma_multiply(0.45)));
+    }
     let group_rects = paint_group_overlays(app, ui, &output.tab_rects);
     let response = output.response.response.clone();
     handle_strip_output(app, ui, place, &entries, output);
