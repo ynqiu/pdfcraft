@@ -41,7 +41,7 @@ impl PdfCraftApp {
                 self.run_fired(ctx, fired);
             }
             for declined in &output.declined {
-                self.run_declined(declined);
+                self.run_declined(ctx, declined);
             }
             self.sync_host_locale();
             let commands = crate::commands::catalog::command_input(self, ctx);

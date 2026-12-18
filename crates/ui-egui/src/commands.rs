@@ -183,9 +183,17 @@ impl PdfCraftApp {
     /// Answers a key press whose command only the app's own state disabled: the user is told
     /// why, as a menu row's disabled reason says. Previous and next view stay silent when there
     /// is no view to visit, as the page view's own keys are.
-    pub(crate) fn run_declined(&mut self, fired: &Fired) {
+    pub(crate) fn run_declined(&mut self, ctx: &egui::Context, fired: &Fired) {
         let id = fired.command.id.as_str();
         if matches!(id, "view.previous_view" | "view.next_view") {
+            return;
+        }
+        if id == "edit.copy"
+            && (ctx.text_edit_focused()
+                || ctx.with_plugin::<egui::text_selection::LabelSelectionState, _>(|selection| selection.has_selection()).unwrap_or(false)
+                || !self.has_canvas_copy_target()
+                || self.active_ids().and_then(|(_, id)| self.session.get(id)).is_none_or(pdfcraft_engine::Document::allows_copying))
+        {
             return;
         }
         if let Some(spec) = commands::command(id) {
@@ -367,18 +375,7 @@ impl PdfCraftApp {
         (commands::is_enabled(spec, &self.session, self.active_ids().map(|(_, id)| id))
             || spec.needs == commands::Needs::Undo && self.page_typing_unapplied()
             || spec.needs == commands::Needs::Redo && self.open_box_can_redo())
-            && (spec.id != "edit.copy"
-                || self.active.and_then(|i| self.views.get(i)).is_some_and(|v| {
-                    // Selected text, or a picked picture, which Copy takes in its original format.
-                    !v.organize
-                        && (self.is_preparing() && v.session.prepare.selected.is_some()
-                            || v.session.all_text
-                            || v.selection_waits_for_text().is_some()
-                            || v.selected_text().is_some_and(|t| !t.is_empty())
-                            || v.session.picked_image.is_some()
-                            || v.session.image_selection.is_some()
-                            || v.session.comments.primary().is_some())
-                }))
+            && (spec.id != "edit.copy" || self.has_canvas_copy_target())
             && (spec.needs != commands::Needs::TwoPageView || self.active.and_then(|i| self.views.get(i)).is_some_and(crate::DocView::cover_applies))
             && match spec.id {
                 "comment.copy" => self.active.and_then(|i| self.views.get(i)).is_some_and(|v| v.session.comments.primary().is_some()),
@@ -387,6 +384,20 @@ impl PdfCraftApp {
                 "view.next_view" => self.active.and_then(|i| self.views.get(i)).is_some_and(|v| !v.forward.is_empty()),
                 _ => true,
             }
+    }
+
+    fn has_canvas_copy_target(&self) -> bool {
+        self.active.and_then(|i| self.views.get(i)).is_some_and(|v| {
+            !v.organize
+                && (self.is_preparing() && v.session.prepare.selected.is_some()
+                    || self.quick_tool == crate::QuickTool::EditText && v.session.objects.count() > 0
+                    || v.session.all_text
+                    || v.selection_waits_for_text().is_some()
+                    || v.selected_text().is_some_and(|t| !t.is_empty())
+                    || v.session.picked_image.is_some()
+                    || v.session.image_selection.is_some()
+                    || v.session.comments.primary().is_some())
+        })
     }
 
     /// Run a registered command by id. Returns `false` when the id is unknown or the command
@@ -443,7 +454,10 @@ impl PdfCraftApp {
             {
                 tl!("The document's security settings don't allow this change").to_string()
             }
-            commands::Needs::Copying if self.active.is_some() => crate::copy_refused().to_string(),
+            commands::Needs::Copying if self.active_ids().and_then(|(_, id)| self.session.get(id)).is_some_and(|doc| !doc.allows_copying()) => {
+                crate::copy_refused().to_string()
+            }
+            commands::Needs::Copying if self.active.is_some() => tl!("Select something to copy").to_string(),
             commands::Needs::Printing if self.active.is_some() => crate::print_refused().to_string(),
             commands::Needs::TwoPageView if self.active.is_some() => tl!("Switch to two-page view first to show the cover page").to_string(),
             _ => tl!("Open a document first").to_string(),

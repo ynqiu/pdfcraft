@@ -15,8 +15,10 @@ use craft::ui::display::Spinner;
 use craft::ui::notices::{Notice, NoticeLayout};
 use craft::ui::notices::{NoticeEnd, PostedNotice};
 use craft::ui::runtime::toast::ToastId;
-#[cfg(test)]
-use craft::ui::runtime::{env::WindowKey, toast};
+use craft::ui::runtime::{
+    env::{Label, WindowKey},
+    toast,
+};
 
 use crate::PdfCraftApp;
 
@@ -117,22 +119,28 @@ pub fn progress(app: &PdfCraftApp, ctx: &egui::Context, key: ProgressKey) -> Opt
 
 /// The cards shown now, newest last.
 // PLAN: L-206 names this `Notices::posted`; see `progress`.
-#[cfg(test)]
 pub fn posted(ctx: &egui::Context) -> Vec<toast::Card> {
     toast::cards(ctx, &WindowKey::main())
 }
 
 /// Posts the notices and applies the progress requests queued since the last pass, in the order they were made.
 pub(crate) fn post_queued(app: &mut PdfCraftApp, ctx: &egui::Context) {
-    // No PdfCraft notice sets a dismiss key, so nothing is ever silenced and the list is empty.
-    // The same notice raised twice in one pass (a refusal reported by two layers) shows one card, as production's does.
-    let mut posted: Vec<PostedNotice> = Vec::new();
+    let mut batch = Vec::new();
     for notice in std::mem::take(&mut app.posted_notices) {
-        if posted.contains(&notice) {
+        if batch.contains(&notice) {
+            continue;
+        }
+        // Consult the live cards: a repeat keeps its original timer, and after dismissal
+        // or expiry the same message may be posted again. Job and action cards are independent.
+        if posted(ctx).iter().any(|card| {
+            card.toast.title.as_ref().is_some_and(|title| {
+                notice == PostedNotice::new(title.as_str()) && card.toast == toast::Toast::new(Label::Empty).title(title.clone())
+            })
+        }) {
             continue;
         }
         app.notices.post(ctx, &notice, &[]);
-        posted.push(notice);
+        batch.push(notice);
     }
     for request in std::mem::take(&mut app.progress_requests) {
         apply(app, ctx, request);
