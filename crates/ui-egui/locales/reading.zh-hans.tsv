@@ -22,6 +22,14 @@
 	Reading the page…	正在阅读页面…
 	Reading the document…	正在阅读全文…
 	Waiting for the model…	正在等待模型回答…
+	Queue message	加入队列
+	Enter to queue, Shift+Enter for a new line	Enter 加入队列，Shift+Enter 换行
+	Queued	排队中
+	Queue paused	队列已暂停
+	Resume queue	继续发送
+	Remove queued message: {question}	撤回待发消息：{question}
+	Question queued	问题已加入队列
+	Queued message removed	已撤回待发消息
 	Loading page text…	正在读取文字…
 	No readable text. Include the page image or run OCR.	没有可读取的文字。请附上页面图像或运行 OCR。
 	The model worker stopped. Try again.	模型已停止响应，请重试。

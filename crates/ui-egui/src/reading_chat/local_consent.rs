@@ -128,10 +128,14 @@ fn advance(app: &mut PdfCraftApp, mut prompt: Prompt) -> Option<Prompt> {
 pub(crate) fn poll(app: &mut PdfCraftApp, ctx: &Context) {
     let active = app.active_ids().filter(|_| app.right() == Some(crate::RightPanel::ReadingChat)).map(|(_, doc)| (doc, app.reading_chat.service));
     let reading = &mut app.reading_chat;
+    // Leaving the conversation still denies its outstanding request. A follow-up that
+    // starts later in the background can wait for its own conversation to be shown.
     for (owner, chat) in &mut reading.conversations {
-        if Some(*owner) != active || chat.access_epoch != reading.connection_epoch {
+        let visible = Some(*owner) == active;
+        if (chat.access_was_visible && !visible) || chat.access_epoch != reading.connection_epoch {
             chat.access_requests = None;
         }
+        chat.access_was_visible = visible;
     }
     if let Some(prompt) = reading.access_prompt.take() {
         if Some(prompt.owner) == active

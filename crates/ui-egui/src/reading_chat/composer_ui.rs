@@ -161,11 +161,10 @@ impl Composer<'_> {
                 let ready = slash::completions(&chat.draft).next().is_none()
                     && !self.restoring
                     && can_answer
-                    && chat.pending.is_none()
                     && !chat.preparing_image()
                     && (!chat.draft.trim().is_empty() || !chat.images.is_empty());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let clicked = send_button(ui, ready);
+                    let clicked = send_button(ui, ready, chat.pending.is_some() || !chat.queued.is_empty());
                     let models = super::model_picker::trigger(ui, model, !chat.preparing_image());
                     (!ui.is_sizing_pass() && ready && (clicked || edit.submit), models)
                 })
@@ -182,6 +181,9 @@ impl Composer<'_> {
         {
             let caption = crate::i18n::fmt(tl!("Send to {host}"), &[("host", host)]);
             ui.add(Label::new(RichText::new(&caption).size(11.5 * scale).color(muted)).truncate()).on_hover_text(caption);
+        }
+        if submit.0 {
+            *focus = true;
         }
         submit
     }
@@ -213,12 +215,12 @@ impl Composer<'_> {
 const SEND_SIZE: f32 = 30.0;
 
 /// Keep the send control square even when the platform gives text buttons a larger intrinsic width.
-fn send_button(ui: &mut Ui, ready: bool) -> bool {
+fn send_button(ui: &mut Ui, ready: bool, queueing: bool) -> bool {
     let env = Env::of(ui);
     let colors = &env.tokens.color;
     let fill = rgba_color(if ready { colors.accent.strong } else { colors.state.disabled_fill });
     let button = Button::new(()).min_size(vec2(SEND_SIZE, SEND_SIZE)).fill(fill).stroke(Stroke::NONE).corner_radius(15);
-    let response = ui.add_enabled(ready, button).accessible_name(tl!("Send"));
+    let response = ui.add_enabled(ready, button).accessible_name(if queueing { tl!("Queue message") } else { tl!("Send") });
     let center = response.rect.center();
     let color = rgba_color(if ready { colors.text.on_strong } else { colors.text.disabled });
     let stroke = Stroke::new(1.8, color);
@@ -226,5 +228,6 @@ fn send_button(ui: &mut Ui, ready: bool) -> bool {
     ui.painter().line_segment([center + vec2(0.0, 5.5), tip], stroke);
     ui.painter().line_segment([tip + vec2(-4.6, 4.6), tip], stroke);
     ui.painter().line_segment([tip, tip + vec2(4.6, 4.6)], stroke);
-    response.on_hover_text(tl!("Enter to send, Shift+Enter for a new line")).clicked()
+    let hint = if queueing { tl!("Enter to queue, Shift+Enter for a new line") } else { tl!("Enter to send, Shift+Enter for a new line") };
+    response.on_hover_text(hint).clicked()
 }

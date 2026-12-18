@@ -170,7 +170,7 @@ pub(super) fn selectable_label(ui: &mut Ui, label: Label) -> egui::Response {
 
 impl Conversation {
     pub(super) fn transcript(&mut self, ui: &mut Ui, generation: u64) -> Option<Source> {
-        if self.turns.is_empty() && self.restored.is_empty() {
+        if self.turns.is_empty() && self.restored.is_empty() && self.queued.is_empty() {
             return None;
         }
         let height = ui.available_rect_before_wrap().intersect(ui.clip_rect()).height().max(0.0);
@@ -243,9 +243,44 @@ impl Conversation {
                         }
                     }
                     selection.finish(ui);
+                    self.show_queued(ui);
                 });
             });
         jump
+    }
+
+    fn show_queued(&mut self, ui: &mut Ui) {
+        if self.queued.is_empty() {
+            return;
+        }
+        ui.add_space(craft::ui::runtime::env::Env::of(ui).tokens.space.gap.stack);
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            let status = if self.queue_paused { tl!("Queue paused") } else { tl!("Queued") };
+            ui.label(RichText::new(status).strong());
+            if self.queue_paused && ui.button(tl!("Resume queue")).clicked() {
+                self.resume_queue(ui.ctx());
+            }
+        });
+        let mut removed = None;
+        for item in &self.queued {
+            let id = ui.make_persistent_id(("queued-reading-message", item.id));
+            let trailing = if ui.style().right_to_left { Layout::left_to_right(Align::Center) } else { Layout::right_to_left(Align::Center) };
+            let row = egui::Rect::from_min_size(ui.available_rect_before_wrap().min, egui::vec2(ui.available_width(), ui.spacing().interact_size.y));
+            ui.scope_builder(egui::UiBuilder::new().scope_id(id).max_rect(row).layout(trailing), |ui| {
+                let remove = crate::i18n::fmt(tl!("Remove queued message: {question}"), &[("question", &item.question)]);
+                if IconButton::new(IconId::new("close")).label(remove).show(ui).clicked() {
+                    removed = Some(item.id);
+                }
+                let leading = if ui.style().right_to_left { Align::Max } else { Align::Min };
+                ui.add_sized(egui::vec2(ui.available_width(), ui.spacing().interact_size.y), Label::new(&item.question).truncate().halign(leading))
+                    .on_hover_text(&item.question);
+            });
+        }
+        if let Some(id) = removed {
+            self.queued.retain(|q| q.id != id);
+            super::announce(ui.ctx(), tl!("Queued message removed").to_owned(), super::Politeness::Polite);
+        }
     }
 }
 

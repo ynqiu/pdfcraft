@@ -89,6 +89,56 @@ fn local_sources_are_managed_in_model_settings() {
     assert!(h.query_all_by_value("Local sources: notes.md").next().is_none());
 }
 
+#[test]
+fn enter_and_send_queue_followups_without_replacing_the_pending_turn() {
+    use egui::accesskit::Role;
+
+    let mut h = reader();
+    let ctx = h.ctx.clone();
+    let app = h.state_mut();
+    app.set_option(&ctx, "language", "en").unwrap();
+    let (_, id) = app.active_ids().unwrap();
+    let key = (id, Service::Local);
+    app.reading_chat.models.selected = "test-model".into();
+    app.reading_chat.models.names.push("test-model".into());
+    let (_keep_pending, receiver) = std::sync::mpsc::channel();
+    let chat = app.reading_chat.conversations.entry(key).or_default();
+    let mut first = sent(0, app.session.get(id).unwrap().edit_generation());
+    first.question = "Original question".into();
+    chat.turns.push(first);
+    chat.pending = Some(receiver);
+    app.set_right(Some(RightPanel::ReadingChat));
+    h.run_steps(10);
+
+    let enter_text = |h: &mut Harness<'_, PdfCraftApp>, text: &str| {
+        h.get_by_role_and_label(Role::MultilineTextInput, "Question").click();
+        h.run_steps(2);
+        h.event(Event::Text(text.into()));
+        h.run_steps(2);
+    };
+    enter_text(&mut h, "First follow-up");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    enter_text(&mut h, "Second follow-up");
+    h.get_by_role_and_label(Role::Button, "Queue message").click();
+    h.run_steps(4);
+
+    assert!(h.get_by_role_and_label(Role::MultilineTextInput, "Question").is_focused());
+    let chat = &h.state().reading_chat.conversations[&key];
+    assert_eq!(chat.queued.iter().map(|q| q.question.as_str()).collect::<Vec<_>>(), ["First follow-up", "Second follow-up"]);
+    assert!(chat.draft.is_empty());
+    assert_eq!(chat.turns.len(), 1);
+    assert_eq!(chat.turns[0].question, "Original question");
+    assert!(chat.pending.is_some() && chat.turns[0].result.is_none());
+
+    h.get_by_role_and_label(Role::Button, "Remove queued message: First follow-up").click();
+    h.run_steps(3);
+    let chat = &h.state().reading_chat.conversations[&key];
+    assert_eq!(chat.queued.len(), 1);
+    assert_eq!(chat.queued[0].question, "Second follow-up");
+    assert!(h.query_all_by_label("Remove queued message: First follow-up").next().is_none());
+}
+
 fn drag(h: &mut Harness<'static, PdfCraftApp>, scenario: &str) -> (String, usize) {
     h.state_mut().views[0].clear_selection();
     h.run_steps(30); // Settle dock geometry and separate the successive presses from a double-click.
