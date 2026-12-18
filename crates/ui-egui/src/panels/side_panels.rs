@@ -1593,7 +1593,17 @@ mod tests {
             assistant.click();
             h.run_steps(4);
             assert_eq!(state(h.state())["side_panel"], "ReadingChat");
-            h.get_by_role_and_label(Role::Button, "Reading assistant").click();
+            let open_button = h.get_by_role_and_label(Role::Button, "Reading assistant");
+            let rect = open_button.rect();
+            assert_eq!(open_button.accesskit_node().is_selected(), Some(true));
+            assert!(
+                !h.output().shapes.iter().any(|s| {
+                    matches!(&s.shape, egui::Shape::Rect(r) if rect.expand(1.0).contains_rect(r.rect)
+                    && r.rect.contains_rect(rect.shrink(rect.width() / 4.0)) && (r.fill.a() > 0 || !r.stroke.is_empty()))
+                }),
+                "opening the assistant should highlight only its glyph"
+            );
+            open_button.click();
             h.run_steps(4);
             assert_eq!(state(h.state())["side_open"], false);
         }

@@ -19,6 +19,8 @@ use craft::theme::ModeChoice;
 
 /// Commands only the catalog knows: id, English label and icon. Their handlers are the board's.
 pub(crate) const CATALOG_ONLY: &[(&str, &str, &str)] = &[
+    #[cfg(not(target_arch = "wasm32"))]
+    (super::TOGGLE_READING_ASSISTANT, "Reading assistant", "sparkles"),
     ("app.theme", "Switch theme", "moon"),
     ("home.unpin_tool", "Unpin tool", "pin-off"),
     ("form.calculation_order.back", "Back to Prepare a form", "chevron_left"),
@@ -55,6 +57,8 @@ fn kind_of(id: &str) -> CommandKind {
         "view.layout.single" | "view.layout.two_up" | "view.layout.two_up_cover" => CommandKind::Radio { group: Some("layout".into()) },
         "view.theme.system" | "view.theme.light" | "view.theme.dark" => CommandKind::Radio { group: Some("theme".into()) },
         id if menus::is_panel_command(id) => CommandKind::Radio { group: Some("panel".into()) },
+        #[cfg(not(target_arch = "wasm32"))]
+        super::TOGGLE_READING_ASSISTANT => CommandKind::Toggle,
         "view.continuous"
         | "view.page_gaps"
         | "view.layout.cover"
@@ -155,6 +159,8 @@ pub(crate) fn command_input(app: &mut PdfCraftApp, ctx: &egui::Context) -> Comma
     commands.extend((0..app.recent.len()).map(|index| CommandRef::with_params("file.open_recent", serde_json::json!({ "index": index }))));
     commands.extend((0..app.views.len()).map(|index| CommandRef::with_params(DOCUMENT, serde_json::json!({ "index": index }))));
     commands.extend(PANELS.iter().map(|(_, name, _)| menus::panel_command(name)));
+    #[cfg(not(target_arch = "wasm32"))]
+    commands.push(CommandRef::new(super::TOGGLE_READING_ASSISTANT));
     let mut states = CommandStates::new();
     for command in commands {
         let state = state_of(app, ctx, &command, gated);
@@ -170,6 +176,10 @@ fn state_of(app: &PdfCraftApp, ctx: &egui::Context, command: &CommandRef, gated:
     let enabled = enabled(app, ctx, command);
     // L-72: on a control whose label shows whole, the tooltip is the hint alone (with the chord), as production's.
     let mut state = CommandState::new().enabled(enabled).hint_alone(true);
+    #[cfg(not(target_arch = "wasm32"))]
+    if command.id == super::TOGGLE_READING_ASSISTANT {
+        state = state.title(tl!("Reading assistant"));
+    }
     if matches!(command.id.as_str(), "comment.freetext" | "comment.highlight" | "comment.underline") {
         state = state.title(super::control_label(&command.id));
     }
@@ -252,6 +262,8 @@ fn enabled(app: &PdfCraftApp, ctx: &egui::Context, command: &CommandRef) -> bool
         SELECT_ALL | DELETE => has_doc || app.combine_showing() && !app.combine_draft.is_empty(),
         id if id.starts_with("view.zoom.") || id.starts_with("view.rotate.") => has_doc,
         id if menus::is_panel_command(id) => menus::panel(command).is_some(),
+        #[cfg(not(target_arch = "wasm32"))]
+        super::TOGGLE_READING_ASSISTANT => has_doc,
         id => enabled_id(id),
     }
 }
@@ -271,6 +283,8 @@ fn checked(app: &PdfCraftApp, command: &CommandRef) -> Option<bool> {
         "view.read_mode" => app.mode == Mode::Read,
         "view.rulers" => app.show_rulers,
         "view.side_panel" => app.right().is_some(),
+        #[cfg(not(target_arch = "wasm32"))]
+        super::TOGGLE_READING_ASSISTANT => app.right() == Some(crate::RightPanel::ReadingChat),
         "view.tools_pane" => app.left_open(),
         "view.split" => app.panes.split.is_some(),
         "view.theme.system" => app.theme_preference == ModeChoice::System,

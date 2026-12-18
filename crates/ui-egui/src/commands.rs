@@ -29,6 +29,8 @@ pub(crate) const PAGE_NEXT: Shortcut = Shortcut::cmd("→");
 /// Go to first / last page beside Home and End (`canvas::navigation`).
 pub(crate) const FIRST_PAGE: Shortcut = Shortcut::cmd_shift("↑");
 pub(crate) const LAST_PAGE: Shortcut = Shortcut::cmd_shift("↓");
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const TOGGLE_READING_ASSISTANT: &str = "view.toggle_reading_assistant";
 
 /// Whether shortcuts are written the macOS way (`⇧⌘S`) rather than `Ctrl+Shift+S`. egui knows the
 /// platform from the build target, and on the web from the browser's user agent. The catalog picks
@@ -243,6 +245,11 @@ impl PdfCraftApp {
                 }
             }
             "form.calculation_order.back" => self.left = crate::LeftPanel::Tool("form"),
+            #[cfg(not(target_arch = "wasm32"))]
+            TOGGLE_READING_ASSISTANT => {
+                let panel = crate::RightPanel::ReadingChat;
+                self.choose_right_panel((self.right() != Some(panel)).then_some(panel));
+            }
             "view.zoom.fit_height" => {
                 if let Some(v) = active.and_then(|i| self.views.get_mut(i)) {
                     v.view.fit = crate::canvas::Fit::Height;

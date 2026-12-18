@@ -191,8 +191,13 @@ fn panel_buttons(_app: &PdfCraftApp, ui: &mut egui::Ui) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let opened = _app.right() == Some(crate::RightPanel::ReadingChat);
-        let action = if opened { CommandRef::new("view.side_panel") } else { crate::menus::panel_command("reading_chat") };
-        IconButton::command(IconId::new("sparkles"), action).label(tl!("Reading assistant")).selected(opened).show(ui);
+        let command = crate::commands::TOGGLE_READING_ASSISTANT;
+        let tools = [craft::ui::rails::RailTool::new(command, command)];
+        let size = IconButton::new(IconId::new("sparkles")).measure_in(ui, Proposal::Ideal);
+        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        crate::hotbar::with_header_tool_glyphs(ui, |ui| {
+            craft::ui::rails::FlyoutButton::new(&tools, &command).glyphs(craft::ui::style::GlyphRole::ToolRail).selected(opened).show_at(ui, rect)
+        });
     }
     let button = IconButton::new(IconId::new("panel-right")).label(tl!("Side panels")).popup(PopupKind::Menu).show(ui);
     Menu::new(tl!("Side panels")).opened_by(&button.response, Trigger::Press).show(ui, |ui, _| {
