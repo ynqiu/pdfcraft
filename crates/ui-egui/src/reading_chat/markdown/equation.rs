@@ -143,7 +143,7 @@ struct Line {
     selection: Arc<Galley>,
 }
 
-struct Layout {
+pub(super) struct Layout {
     lines: Vec<Line>,
     size: Vec2,
 }
@@ -569,7 +569,12 @@ impl Typesetter<'_> {
 }
 
 impl Layout {
-    fn show(&self, ui: &mut Ui, display: bool, width: f32) -> Response {
+    pub(super) fn inline_metrics(&self) -> Option<(Vec2, f32)> {
+        let [line] = self.lines.as_slice() else { return None };
+        Some((self.size, line.content.above))
+    }
+
+    pub(super) fn show(&self, ui: &mut Ui, display: bool, width: f32) -> Response {
         let ink = ui.visuals().text_color();
         let box_width = if display { width.max(self.size.x) } else { self.size.x };
         let (rect, response) = ui.allocate_exact_size(vec2(box_width, self.size.y), Sense::hover());
@@ -609,13 +614,12 @@ impl Layout {
     }
 }
 
-pub(super) fn show(ui: &mut Ui, tex: &str, display: bool, font_size: f32) -> Response {
+pub(super) fn measure(ui: &Ui, tex: &str, display: bool, font_size: f32, width: f32) -> Option<Arc<Layout>> {
     let equation = ui.memory_mut(|m| Arc::clone(m.caches.cache::<FrameCache<Arc<Equation>, Parse>>().get(tex)));
     // Preserve incomplete or oversized TeX, including while an answer is streaming.
     if equation.nodes.is_empty() {
-        return super::selectable_label(ui, egui::Label::new(tex).wrap());
+        return None;
     }
-    let width = ui.max_rect().width().max(1.);
     let key = LayoutKey {
         width,
         size: font_size,
@@ -635,7 +639,18 @@ pub(super) fn show(ui: &mut Ui, tex: &str, display: bool, font_size: f32) -> Res
         *cached = Some((key, Arc::clone(&layout)));
         layout
     };
-    drop(cached);
+    Some(layout)
+}
+
+pub(super) fn show(ui: &mut Ui, tex: &str, display: bool, font_size: f32) -> Response {
+    let width = ui.available_width().max(1.);
+    let Some(layout) = measure(ui, tex, display, font_size, width) else {
+        return super::selectable_label(ui, egui::Label::new(tex).wrap());
+    };
+    show_measured(ui, &layout, display, width)
+}
+
+pub(super) fn show_measured(ui: &mut Ui, layout: &Layout, display: bool, width: f32) -> Response {
     if layout.size.x > width + 0.5 {
         // A single indivisible structure, such as a wide denominator, can exceed a
         // whole line. Keep the original type size and make its full width reachable.

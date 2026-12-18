@@ -24,6 +24,7 @@ mod search_flow_tests;
 mod search_plan;
 #[cfg(test)]
 mod selection_tests;
+mod settings_form;
 mod slash;
 mod sources;
 pub(crate) mod text_zoom;
@@ -194,15 +195,7 @@ impl ReadingChat {
         let action = if self.settings_open { tl!("Done") } else { tl!("Model settings") };
         let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
         ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let button = if self.settings_open {
-                use craft::ui::{runtime::env::Env, style::rgba_color};
-                let tokens = &Env::of(ui).tokens;
-                egui::Button::new(egui::RichText::new(action).color(rgba_color(tokens.color.surface.raised)))
-                    .fill(rgba_color(tokens.color.text.normal))
-                    .corner_radius(tokens.shape.radius.control)
-            } else {
-                egui::Button::new(action).frame_when_inactive(false)
-            };
+            let button = egui::Button::new(action).frame_when_inactive(false);
             if ui.add(button).clicked() {
                 self.settings_open = !self.settings_open;
                 if !self.settings_open {
@@ -247,7 +240,6 @@ impl ReadingChat {
             Service::OpenCode => self.harnesses.opencode.name(),
         };
         let label = tl!("Model service");
-        ui.label(label);
         picker_rows::settings_dropdown(ui, label, service_label(self.service).to_owned(), |ui| {
             for service in [Service::Local, Service::Compatible, Service::Codex, Service::ClaudeCode, Service::OpenCode] {
                 if service != self.service && self.harnesses.get(service).is_some_and(|client| !client.available()) {
@@ -259,6 +251,7 @@ impl ReadingChat {
                 }
             }
         });
+        settings_form::section_gap(ui);
         let picked = match self.service {
             Service::Local => self.models.show(ui),
             Service::Codex | Service::ClaudeCode | Service::OpenCode => {
@@ -364,7 +357,6 @@ impl Models {
     fn show(&mut self, ui: &mut egui::Ui) -> bool {
         let mut picked = None;
         let label = tl!("Local model");
-        ui.label(label);
         let value = if self.selected.is_empty() { tl!("No model selected") } else { &self.selected };
         picker_rows::settings_dropdown(ui, label, value.to_owned(), |ui| {
             picked = self.choices(ui, true);
@@ -386,7 +378,9 @@ impl Models {
             ui.label(error);
         }
         if self.names.is_empty() && self.reply.is_none() {
-            ui.label(tl!("Start Ollama on this computer and install a chat model, then refresh the list."));
+            settings_form::detail(ui, |ui| {
+                settings_form::hint(ui, tl!("Start Ollama on this computer and install a chat model, then refresh the list."))
+            });
         }
         if let Some(model) = picked {
             self.selected = model;
@@ -660,8 +654,18 @@ fn show_body(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let Some((index, id)) = app.active_ids() else { return };
     let Some(doc) = app.session.get(id) else { return };
     if !doc.allows_copying() {
+        // Model preferences are local to the app. Keep document sources, history and the
+        // composer behind the copy permission, including while editing these preferences.
+        app.reading_chat.connection_header(ui);
         app.reading_chat.focus_requested = false;
-        ui.label(crate::copy_refused());
+        if app.reading_chat.settings_open {
+            egui::ScrollArea::vertical().id_salt("reading-chat-settings").show(ui, |ui| {
+                settings_form::section_gap(ui);
+                app.reading_chat.connection_ui(ui);
+            });
+        } else {
+            ui.label(crate::copy_refused());
+        }
         return;
     }
     if !ui.is_sizing_pass() {
@@ -681,34 +685,30 @@ fn show_body(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
             let reading = &mut app.reading_chat;
             let path = doc.path.as_deref().map(std::path::Path::new);
             if reading.settings_open {
-                use craft::ui::{runtime::env::Env, style::rgba_color};
-                let tokens = &Env::of(ui).tokens;
-                egui::Frame::new()
-                    .fill(rgba_color(tokens.color.surface.raised))
-                    .stroke(egui::Stroke::new(1.0, rgba_color(tokens.color.line.border)))
-                    .corner_radius(tokens.shape.radius.control)
-                    .inner_margin(egui::Margin::same(tokens.space.pad.regular as i8))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.spacing_mut().item_spacing.y = tokens.space.gap.stack;
-                        reading.connection_ui(ui);
-                        if !reading.settings_open {
-                            return;
+                let tokens = &craft::ui::runtime::env::Env::of(ui).tokens;
+                ui.spacing_mut().item_spacing.y = tokens.space.gap.stack;
+                settings_form::section_gap(ui);
+                reading.connection_ui(ui);
+                if !reading.settings_open {
+                    return;
+                }
+                settings_form::section_gap(ui);
+                ui.separator();
+                settings_form::section_gap(ui);
+                let paths = reading.local_sources.get(&id).map(Vec::as_slice).unwrap_or_default();
+                let chat = reading.conversations.entry((id, reading.service)).or_default();
+                source_action = sources::menu(ui, paths, &mut chat.search_disabled);
+                if let Some(path) = path {
+                    settings_form::section_gap(ui);
+                    let label = tl!("Conversation history and sync");
+                    egui::CollapsingHeader::new(egui::RichText::new(label).strong()).id_salt(("reading-sync", id.0)).show(ui, |ui| {
+                        if let Some(open) = reading.archives.get_mut(&id) {
+                            open.folder_link(ui);
                         }
-                        ui.add_space(tokens.space.gap.inline);
-                        ui.separator();
-                        let paths = reading.local_sources.get(&id).map(Vec::as_slice).unwrap_or_default();
-                        let chat = reading.conversations.entry((id, reading.service)).or_default();
-                        source_action = sources::menu(ui, paths, &mut chat.search_disabled);
-                        if let Some(path) = path {
-                            egui::CollapsingHeader::new(tl!("Conversation history and sync")).id_salt(("reading-sync", id.0)).show(ui, |ui| {
-                                if let Some(open) = reading.archives.get_mut(&id) {
-                                    open.folder_link(ui);
-                                }
-                                reading.zotero.show(ui, id, path);
-                            });
-                        }
+                        reading.zotero.show(ui, id, path);
                     });
+                }
+                settings_form::section_gap(ui);
             } else if let Some(path) = path {
                 reading.zotero.show(ui, id, path);
             }

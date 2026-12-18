@@ -1,4 +1,4 @@
-//! Query the local Codex app server's picker-visible catalog without starting a reading turn.
+//! List models from the local CLI's initialization protocol without starting a reading turn.
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read as _, Write};
 use std::process::Stdio;
@@ -52,16 +52,34 @@ fn unavailable() -> String {
 }
 
 pub(in crate::reading_chat) fn list(request: &Request) -> Reply<Vec<Model>> {
-    let dir = tempfile::Builder::new().prefix("pdfcraft-models-").tempdir().map_err(|_| unavailable())?;
+    let kind = request.kind;
+    let connection_error = || match kind {
+        super::Kind::Claude => super::claude_catalog::unavailable(),
+        _ => unavailable(),
+    };
+    let dir = tempfile::Builder::new().prefix("pdfcraft-models-").tempdir().map_err(|_| connection_error())?;
     let mut cmd = request.command(dir.path());
-    cmd.args(["--no-daemon", "-c", "model_provider=\"openai\"", "-c", "cli_auth_credentials_store=\"auto\"", "app-server", "--listen", "stdio://"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+    match kind {
+        super::Kind::Claude => super::protocol::claude(&mut cmd),
+        super::Kind::Codex => {
+            cmd.args([
+                "--no-daemon",
+                "-c",
+                "model_provider=\"openai\"",
+                "-c",
+                "cli_auth_credentials_store=\"auto\"",
+                "app-server",
+                "--listen",
+                "stdio://",
+            ]);
+        }
+        super::Kind::OpenCode => return Err(connection_error()),
+    }
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
     let process = request.spawn(&mut cmd, dir.path())?;
     let (stdin, stdout) = {
         let mut child = process.child.lock().unwrap_or_else(|p| p.into_inner());
-        (child.stdin.take().ok_or_else(unavailable)?, child.stdout.take().ok_or_else(unavailable)?)
+        (child.stdin.take().ok_or_else(connection_error)?, child.stdout.take().ok_or_else(connection_error)?)
     };
     // A stalled handshake or partial line must not strand the picker or leave an app-server running.
     // The same Process owner as chat reaps the child (also on window close), unblocking the reader.
@@ -70,10 +88,11 @@ pub(in crate::reading_chat) fn list(request: &Request) -> Reply<Vec<Model>> {
         .name("pdfcraft-models-stdio".into())
         .spawn(move || {
             let reader = BufReader::new(stdout.take(4 * 1024 * 1024));
-            let _ = tx.send(query(stdin, reader));
+            let models = if kind == super::Kind::Claude { super::claude_catalog::query(stdin, reader) } else { query(stdin, reader) };
+            let _ = tx.send(models);
         })
-        .map_err(|_| unavailable())?;
-    rx.recv_timeout(Duration::from_secs(12)).map_err(|_| unavailable())?
+        .map_err(|_| connection_error())?;
+    rx.recv_timeout(Duration::from_secs(12)).map_err(|_| connection_error())?
 }
 
 fn send(writer: &mut impl Write, message: &Value) -> Reply<()> {

@@ -1,4 +1,6 @@
 //! Exercise a real page selection while the reading assistant shares its window.
+mod inline_baselines;
+
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
@@ -54,7 +56,7 @@ fn local_sources_are_managed_in_model_settings() {
     h.get_by_label("Model settings").click();
     h.run_steps(4);
     assert!(h.query_all_by_role_and_label(Role::MultilineTextInput, "Question").next().is_none());
-    h.get_by_label("Sources").click();
+    h.get_by_role_and_label(Role::Button, "Sources").click();
     h.run_steps(4);
     let automatic = h.get_by_role_and_label(Role::CheckBox, "Automatic search");
     assert_eq!(automatic.accesskit_node().toggled(), Some(Toggled::True));
@@ -74,7 +76,7 @@ fn local_sources_are_managed_in_model_settings() {
     h.run_steps(3);
     h.get_by_label("OpenAI-compatible").click();
     h.run_steps(4);
-    h.get_by_label("Sources").click();
+    h.get_by_role_and_label(Role::Button, "Sources").click();
     h.run_steps(4);
     assert_eq!(h.get_by_role_and_label(Role::CheckBox, "Automatic search").accesskit_node().toggled(), Some(Toggled::True));
     h.get_by_label("Remove source notes.md").click();

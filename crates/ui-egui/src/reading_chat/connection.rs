@@ -3,7 +3,7 @@ use craft::ui::contract::{Bind, Props as _, Show as _, Sizing};
 use craft::ui::text::TextField;
 
 use super::remote_models::RemoteModels;
-use super::{compatible, ollama};
+use super::{compatible, ollama, settings_form};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -63,10 +63,17 @@ impl Connection {
             *models = RemoteModels::default();
         }
         let picked = ui.add_enabled_ui(credentials_ready || changed, |ui| models.show(ui, &self.url, &self.key, &mut self.model)).inner;
-        ui.collapsing(tl!("Enter a model ID manually"), |ui| {
-            setting(ui, tl!("Model ID"), tl!("Enter the provider’s model ID"), &mut self.model, 256, None);
+        settings_form::detail(ui, |ui| {
+            ui.collapsing(tl!("Enter a model ID manually"), |ui| {
+                setting(ui, tl!("Model ID"), tl!("Enter the provider’s model ID"), &mut self.model, 256, None);
+            });
+            settings_form::hint(
+                ui,
+                tl!(
+                    "Choosing a model or clicking Done saves this connection. On macOS the API key is stored in Keychain. To remove it, clear the key and click Done."
+                ),
+            );
         });
-        ui.small(tl!("Choosing a model or clicking Done saves this connection. On macOS the API key is stored in Keychain. To remove it, clear the key and click Done."));
         SettingsEdits { credentials_changed: changed, picked_model: picked }
     }
 
@@ -89,7 +96,6 @@ impl Connection {
 
 /// A framework text stop owns paste from the keyboard and Edit menu while it has focus.
 pub(super) fn setting(ui: &mut egui::Ui, label: &str, hint: &str, value: &mut String, limit: usize, password_epoch: Option<u64>) -> bool {
-    ui.label(label);
     let mut field = TextField::new(label.to_owned(), Bind::given(value.clone()))
         .id_salt(("reading-connection", label, password_epoch))
         .sizing(Sizing::FillWidth)
@@ -98,7 +104,7 @@ pub(super) fn setting(ui: &mut egui::Ui, label: &str, hint: &str, value: &mut St
     if password_epoch.is_some() {
         field = field.masked();
     }
-    let output = field.show(ui);
+    let output = settings_form::field(ui, label, |ui| field.show(ui));
     if let Some(next) = output.events.landed()
         && next != value
     {

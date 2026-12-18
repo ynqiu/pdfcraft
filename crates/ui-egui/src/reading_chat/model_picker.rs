@@ -17,6 +17,7 @@ pub(super) struct Picker {
     group: Group,
     request_catalog: bool,
     focus_harness_navigation: bool,
+    last_catalog: Option<Service>,
     // Keep a manually configured CLI model available when trying its default this session.
     explicit_models: HashMap<Service, String>,
 }
@@ -27,7 +28,7 @@ enum Group {
     Ollama,
     Compatible,
     Harnesses,
-    Codex,
+    CliModels(Service),
 }
 
 impl From<Service> for Group {
@@ -35,7 +36,7 @@ impl From<Service> for Group {
         match service {
             Service::Local => Self::Ollama,
             Service::Compatible => Self::Compatible,
-            Service::Codex => Self::Codex,
+            Service::Codex | Service::ClaudeCode => Self::CliModels(service),
             _ => Self::Harnesses,
         }
     }
@@ -145,7 +146,7 @@ impl ReadingChat {
         if trigger.clicked() {
             self.picker.group = self.service.into();
             self.picker.request_catalog = self.service == Service::Compatible;
-            self.picker.focus_harness_navigation = self.service == Service::Codex;
+            self.picker.focus_harness_navigation = matches!(self.picker.group, Group::CliModels(_));
         }
         let outer_width = (panel_width - 10.0).clamp(264.0, 318.0).min((trigger.ctx.content_rect().width() - 12.0).max(1.0));
         let colors = Env::of_root(&trigger.ctx).tokens.color;
@@ -202,7 +203,8 @@ impl ReadingChat {
                         }
                     }
                     Group::Harnesses => action = action.or_else(|| self.harness_choices(ui)),
-                    Group::Codex => {
+                    Group::CliModels(service) => {
+                        let client = self.harnesses.get_mut(service)?;
                         ui.horizontal(|ui| {
                             let back = IconButton::new(IconId::new("chevron_left")).size(ControlSize::Sm).label(tl!("Back")).show(ui).response;
                             if std::mem::take(&mut self.picker.focus_harness_navigation) {
@@ -210,17 +212,18 @@ impl ReadingChat {
                             }
                             if back.clicked() {
                                 self.picker.group = Group::Harnesses;
+                                self.picker.last_catalog = Some(service);
                                 self.picker.focus_harness_navigation = true;
                             }
-                            ui.strong(self.harnesses.codex.name());
+                            ui.strong(client.name());
                         });
-                        let model = self.harnesses.codex.model.trim();
-                        if !model.is_empty() && !self.harnesses.codex.known_codex_models().iter().any(|entry| entry.id == model) {
-                            self.picker.explicit_models.insert(Service::Codex, model.to_owned());
+                        let model = client.model.trim();
+                        if !model.is_empty() && !client.known_models().iter().any(|entry| entry.id == model) {
+                            self.picker.explicit_models.insert(service, model.to_owned());
                         }
-                        let saved = self.picker.explicit_models.get(&Service::Codex).map(String::as_str);
-                        let picked = codex_choices_with_saved(ui, &mut self.harnesses.codex, self.service == Service::Codex, saved);
-                        action = action.or_else(|| picked.map(|name| Action::Pick(Service::Codex, name)));
+                        let saved = self.picker.explicit_models.get(&service).map(String::as_str);
+                        let picked = cli_choices_with_saved(ui, client, self.service == service, saved);
+                        action = action.or_else(|| picked.map(|name| Action::Pick(service, name)));
                     }
                 }
                 if self.picker.group == Group::from(self.service) {
@@ -289,7 +292,7 @@ impl ReadingChat {
                     for (group, label) in
                         [(Group::Ollama, "Ollama"), (Group::Compatible, tl!("API service")), (Group::Harnesses, tl!("Local assistants"))]
                     {
-                        let selected = self.picker.group == group || (group == Group::Harnesses && self.picker.group == Group::Codex);
+                        let selected = self.picker.group == group || (group == Group::Harnesses && matches!(self.picker.group, Group::CliModels(_)));
                         if picker_rows::tab(ui, label, selected, Some(tab_width)).clicked() && self.picker.group != group {
                             self.picker.group = group;
                             self.picker.request_catalog = group == Group::Compatible;
@@ -305,7 +308,7 @@ impl ReadingChat {
             let service = match self.picker.group {
                 Group::Ollama => Service::Local,
                 Group::Compatible => Service::Compatible,
-                Group::Codex => Service::Codex,
+                Group::CliModels(service) => service,
                 Group::Harnesses if self.harnesses.get(self.service).is_some() => self.service,
                 Group::Harnesses => Service::Codex,
             };
@@ -344,13 +347,13 @@ impl ReadingChat {
             let Some(client) = self.harnesses.get(service).filter(|client| client.available()) else { continue };
             let name = client.name();
             found = true;
-            if service == Service::Codex {
+            if matches!(service, Service::Codex | Service::ClaudeCode) {
                 let row = picker_rows::submenu(ui, name);
-                if std::mem::take(&mut self.picker.focus_harness_navigation) {
+                if self.picker.last_catalog == Some(service) && std::mem::take(&mut self.picker.focus_harness_navigation) {
                     row.request_focus();
                 }
                 if row.clicked() {
-                    self.picker.group = Group::Codex;
+                    self.picker.group = Group::CliModels(service);
                     self.picker.focus_harness_navigation = true;
                 }
                 continue;
@@ -361,10 +364,7 @@ impl ReadingChat {
                 self.picker.explicit_models.insert(service, model.to_owned());
             }
             let configured = self.picker.explicit_models.get(&service);
-            let default = match service {
-                Service::OpenCode => client.detected_model(),
-                _ => Some(tl!("Default model")),
-            };
+            let default = client.detected_model();
             if let Some(default) = default {
                 let label = format!("{name} · {default}");
                 if picker_rows::model(ui, &label, active && (model.is_empty() || model == default)).clicked() {
@@ -390,20 +390,18 @@ impl ReadingChat {
 }
 
 /// The settings dropdown and composer both use the same live catalog and the same model IDs.
-pub(super) fn codex_choices(ui: &mut Ui, client: &mut super::harness::Client, active: bool) -> Option<String> {
-    codex_choices_with_saved(ui, client, active, None)
+pub(super) fn cli_choices(ui: &mut Ui, client: &mut super::harness::Client, active: bool) -> Option<String> {
+    cli_choices_with_saved(ui, client, active, None)
 }
 
-fn codex_choices_with_saved(ui: &mut Ui, client: &mut super::harness::Client, active: bool, saved: Option<&str>) -> Option<String> {
+fn cli_choices_with_saved(ui: &mut Ui, client: &mut super::harness::Client, active: bool, saved: Option<&str>) -> Option<String> {
     let current = client.model.trim().to_owned();
-    let catalog = if ui.is_sizing_pass() || craft::ui::runtime::measure::active(ui.ctx()) {
-        client.cached_catalog()
-    } else {
-        client.codex_models(ui.ctx(), false)
-    };
+    let name = client.name();
+    let catalog =
+        if ui.is_sizing_pass() || craft::ui::runtime::measure::active(ui.ctx()) { client.cached_catalog() } else { client.models(ui.ctx(), false) };
     let mut picked = None;
-    ui.push_id("codex-model-choices", |ui| {
-        picker_rows::catalog_scroll(ui, "codex-model-scroll").show(ui, |ui| {
+    ui.push_id(("cli-model-choices", name), |ui| {
+        picker_rows::catalog_scroll(ui, "cli-model-scroll").show(ui, |ui| {
             if picker_rows::model(ui, tl!("Default model"), active && current.is_empty()).clicked() {
                 picked = Some(String::new());
             }
@@ -434,7 +432,7 @@ fn codex_choices_with_saved(ui: &mut Ui, client: &mut super::harness::Client, ac
             ui.weak(tl!("No models listed. Enter a model ID in Model settings."));
         }
         if picker_rows::action(ui, tl!("Refresh models")).clicked() {
-            client.codex_models(ui.ctx(), true);
+            client.models(ui.ctx(), true);
         }
     }
     picked
@@ -470,7 +468,7 @@ mod tests {
 
     #[test]
     fn codex_models_can_be_chosen_from_another_service_and_reopened_directly() {
-        use super::super::harness::{Harnesses, codex_catalog::Model};
+        use super::super::harness::{Harnesses, model_catalog::Model};
         use craft::ui::testing::Fixture;
         use std::{cell::RefCell, rc::Rc};
 
@@ -480,7 +478,7 @@ mod tests {
             let mut chat = reading.borrow_mut();
             chat.models.asked = true;
             chat.harnesses = Harnesses::unavailable();
-            chat.harnesses.codex.with_codex_models(vec![Model {
+            chat.harnesses.codex.with_models(vec![Model {
                 id: "example-reasoner".into(),
                 name: "Example Reasoner".into(),
                 is_default: false,

@@ -1,5 +1,6 @@
 //! Native presentation of model answers. The archive, model context and Copy answer retain the source.
 mod equation;
+mod inline_flow;
 mod math_source;
 mod plain;
 mod table;
@@ -347,58 +348,22 @@ fn inlines(ui: &mut Ui, paragraph: &Para, header: bool, em: f32) {
             Some(_) => 1.12,
             None => 1.0,
         };
-    let mixed_widgets = paragraph.inlines.iter().any(|i| match i {
-        Inline::Text(_, fmt) => fmt.link.is_some(),
-        Inline::Equation { .. } => true,
-        _ => false,
-    });
+    let leading = if heading.is_some() { size * 1.3 } else { body_leading(em) };
+    let strong = header || heading.is_some();
+    if paragraph.inlines.iter().any(|i| matches!(i, Inline::Equation { .. })) {
+        inline_flow::show(ui, paragraph, size, leading, strong);
+        return;
+    }
     let draw = |ui: &mut Ui| {
         let mut job = LayoutJob::default();
-        for (index, i) in paragraph.inlines.iter().enumerate() {
-            let default_fmt = Fmt::default();
-            let (text, fmt) = match i {
+        for inline in &paragraph.inlines {
+            let default = Fmt::default();
+            let (text, fmt) = match inline {
                 Inline::Text(text, fmt) => (text, fmt),
-                Inline::Image(img) => (&img.alt, &default_fmt),
-                Inline::Equation { linear, display } => {
-                    if !job.is_empty() {
-                        selectable_label(ui, Label::new(std::mem::take(&mut job)).wrap());
-                    }
-                    if *display && index > 0 {
-                        ui.end_row();
-                    }
-                    equation::show(ui, linear, *display, size);
-                    if *display && index + 1 < paragraph.inlines.len() {
-                        ui.end_row();
-                    }
-                    continue;
-                }
+                Inline::Image(img) => (&img.alt, &default),
                 _ => continue,
             };
-            let url = fmt.link.as_deref().and_then(|s| pdfcraft_engine::links::document_url(s).ok());
-            let ink = if url.is_some() {
-                ui.visuals().hyperlink_color
-            } else if heading.is_some() || header {
-                ui.visuals().strong_text_color()
-            } else {
-                ui.visuals().text_color()
-            };
-            let font = if fmt.code {
-                FontId::monospace(size)
-            } else if fmt.bold || heading.is_some() || header {
-                FontId::new(size, egui::FontFamily::Name(craft::ui::fonts::SEMIBOLD.into()))
-            } else {
-                FontId::proportional(size)
-            };
-            let style = TextFormat {
-                font_id: font,
-                line_height: Some(if heading.is_some() { size * 1.3 } else { body_leading(em) }),
-                color: ink,
-                italics: fmt.italic,
-                underline: if url.is_some() { Stroke::new(1.0, ink) } else { Stroke::NONE },
-                strikethrough: if fmt.strike { Stroke::new(1.0, ink) } else { Stroke::NONE },
-                background: if fmt.code { ui.visuals().code_bg_color } else { egui::Color32::TRANSPARENT },
-                ..Default::default()
-            };
+            let (style, url) = run_style(ui, fmt, size, leading, strong);
             if let Some(url) = url {
                 if !job.is_empty() {
                     selectable_label(ui, Label::new(std::mem::take(&mut job)).wrap());
@@ -412,7 +377,7 @@ fn inlines(ui: &mut Ui, paragraph: &Para, header: bool, em: f32) {
             selectable_label(ui, Label::new(job).wrap());
         }
     };
-    if mixed_widgets {
+    if paragraph.inlines.iter().any(|i| matches!(i, Inline::Text(_, fmt) if fmt.link.is_some())) {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
             draw(ui);
@@ -420,6 +385,35 @@ fn inlines(ui: &mut Ui, paragraph: &Para, header: bool, em: f32) {
     } else {
         draw(ui);
     }
+}
+
+fn run_style(ui: &Ui, fmt: &Fmt, size: f32, leading: f32, strong: bool) -> (TextFormat, Option<String>) {
+    let url = fmt.link.as_deref().and_then(|s| pdfcraft_engine::links::document_url(s).ok());
+    let ink = if url.is_some() {
+        ui.visuals().hyperlink_color
+    } else if strong {
+        ui.visuals().strong_text_color()
+    } else {
+        ui.visuals().text_color()
+    };
+    let font = if fmt.code {
+        FontId::monospace(size)
+    } else if fmt.bold || strong {
+        FontId::new(size, egui::FontFamily::Name(craft::ui::fonts::SEMIBOLD.into()))
+    } else {
+        FontId::proportional(size)
+    };
+    let style = TextFormat {
+        font_id: font,
+        line_height: Some(leading),
+        color: ink,
+        italics: fmt.italic,
+        underline: if url.is_some() { Stroke::new(1.0, ink) } else { Stroke::NONE },
+        strikethrough: if fmt.strike { Stroke::new(1.0, ink) } else { Stroke::NONE },
+        background: if fmt.code { ui.visuals().code_bg_color } else { egui::Color32::TRANSPARENT },
+        ..Default::default()
+    };
+    (style, url)
 }
 #[cfg(test)]
 mod tests {

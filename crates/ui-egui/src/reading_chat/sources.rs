@@ -21,7 +21,7 @@ pub(super) fn menu(ui: &mut egui::Ui, paths: &[PathBuf], disabled: &mut bool) ->
     let mut action = None;
     let label = tl!("Sources");
     let summary = if *disabled { tl!("Manual search") } else { tl!("Automatic search") };
-    picker_rows::settings_dropdown(ui, label, format!("{label} · {summary}"), |ui| {
+    picker_rows::settings_dropdown(ui, label, summary.to_owned(), |ui| {
         let mut automatic = !*disabled;
         if picker_rows::checkbox(ui, &mut automatic, tl!("Automatic search")).changed() {
             *disabled = !automatic;

@@ -132,6 +132,35 @@ fn set_effort(cmd: &mut Command, kind: Kind, effort: &str) -> Reply<()> {
     Ok(())
 }
 
+pub(super) fn claude(cmd: &mut Command) {
+    // --bare disables the CLI's saved OAuth/keychain login. Instead disable automatic
+    // tools, user/project settings, skills, hooks and MCP independently of authentication.
+    cmd.args([
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--no-session-persistence",
+        "--tools",
+        "",
+        "--permission-mode",
+        "dontAsk",
+        "--disable-slash-commands",
+        "--strict-mcp-config",
+        "--mcp-config",
+        r#"{"mcpServers":{}}"#,
+        "--setting-sources",
+        "",
+        "--settings",
+        r#"{"disableAllHooks":true,"autoMemoryEnabled":false,"enabledPlugins":{}}"#,
+        "--system-prompt",
+        INSTRUCTIONS,
+    ])
+    .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
+}
+
 impl Request {
     pub(super) fn prepare(
         &self,
@@ -154,32 +183,7 @@ impl Request {
                 cmd.args(["--json", "--output-last-message"]).arg(output);
             }
             Kind::Claude => {
-                // --bare disables the CLI's saved OAuth/keychain login. Instead disable automatic
-                // tools, user/project settings, skills, hooks and MCP independently of authentication.
-                cmd.args([
-                    "-p",
-                    "--input-format",
-                    "stream-json",
-                    "--output-format",
-                    "stream-json",
-                    "--verbose",
-                    "--no-session-persistence",
-                    "--tools",
-                    "",
-                    "--permission-mode",
-                    "dontAsk",
-                    "--disable-slash-commands",
-                    "--strict-mcp-config",
-                    "--mcp-config",
-                    r#"{"mcpServers":{}}"#,
-                    "--setting-sources",
-                    "",
-                    "--settings",
-                    r#"{"disableAllHooks":true,"autoMemoryEnabled":false,"enabledPlugins":{}}"#,
-                    "--system-prompt",
-                    INSTRUCTIONS,
-                ])
-                .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
+                claude(cmd);
             }
             Kind::OpenCode => {
                 let Some((provider, _)) = model.split_once('/').filter(|(p, n)| !p.is_empty() && !n.is_empty()) else {

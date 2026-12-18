@@ -363,6 +363,24 @@ const CHORDS: &[ChordRow] = &[
 ];
 
 #[test]
+fn copy_restricted_pages_still_allow_model_preferences() {
+    use egui::accesskit::Role;
+
+    let mut h = harness();
+    let pdf = crate::editing::encrypted(fixture(1), pdfcraft_cos::Algorithm::Aes256, "", "owner-fixture", -1 ^ 0b1_0000);
+    let ctx = h.ctx.clone();
+    h.state_mut().open_bytes(&ctx, "limited.pdf", None, pdf).unwrap();
+    assert!(h.execute("ai.ask"));
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, "Model settings").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, "Model service");
+    assert!(h.query_by_role_and_label(Role::Button, "Send").is_none());
+    assert!(!h.execute("ai.summary"));
+    assert!(!h.execute("ai.translate"));
+}
+
+#[test]
 fn mac_reader_jumps_to_the_typed_page_with_the_assistant_open() {
     let mut h = harness();
     craft::ui::testing::windows::set_os(&h.ctx, craft::host::target::Os::Mac);

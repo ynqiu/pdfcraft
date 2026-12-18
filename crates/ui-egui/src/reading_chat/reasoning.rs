@@ -37,9 +37,7 @@ impl ReadingChat {
             return None;
         }
         let advertised = match self.service {
-            Service::Codex => {
-                self.harnesses.codex.known_codex_models().iter().find(|m| m.id == self.harnesses.codex.model.trim()).map(|m| &m.efforts)
-            }
+            Service::Codex => self.harnesses.codex.known_models().iter().find(|m| m.id == self.harnesses.codex.model.trim()).map(|m| &m.efforts),
             Service::Compatible => self.remote_models.efforts.get(self.remote.model()),
             _ => None,
         };
@@ -64,9 +62,9 @@ impl ReadingChat {
             Service::Codex => {
                 let client = &mut self.harnesses.codex;
                 if interactive {
-                    client.codex_models(ui.ctx(), false);
+                    client.models(ui.ctx(), false);
                 }
-                let Some(model) = client.known_codex_models().iter().find(|m| m.id == client.model.trim()) else { return };
+                let Some(model) = client.known_models().iter().find(|m| m.id == client.model.trim()) else { return };
                 suggested = model.default_effort.as_deref();
                 model.efforts.iter().map(String::as_str).collect()
             }
@@ -124,13 +122,16 @@ impl ReadingChat {
                 ui.close();
             }
         };
-        let text = format!("{label} · {current}");
         // egui menus share an active popup. Keep the effort options inside the model menu
         // so opening them doesn't replace the menu that owns the controls.
         let response = if in_menu {
-            egui::CollapsingHeader::new(text).id_salt("reading-effort-options").show_unindented(ui, &mut options).header_response
+            egui::CollapsingHeader::new(format!("{label} · {current}"))
+                .id_salt("reading-effort-options")
+                .show_unindented(ui, &mut options)
+                .header_response
         } else {
-            picker_rows::settings_dropdown(ui, label, text, options)
+            super::settings_form::section_gap(ui);
+            picker_rows::settings_dropdown(ui, label, current.to_owned(), options)
         }
         .accessible_name(label);
         ui.ctx().accesskit_node_builder(response.id, |node| node.set_value(current));

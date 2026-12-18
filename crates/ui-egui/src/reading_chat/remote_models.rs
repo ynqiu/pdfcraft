@@ -119,7 +119,6 @@ impl RemoteModels {
 
     pub(super) fn show(&mut self, ui: &mut egui::Ui, base: &str, key: &str, selected: &mut String) -> bool {
         let label = tl!("API model");
-        ui.label(label);
         let current = selected.trim();
         let text = if current.is_empty() { tl!("Choose model") } else { current };
         let mut picked = None;

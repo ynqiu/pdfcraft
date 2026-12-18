@@ -1,5 +1,6 @@
 //! Run a single reading turn with a locally installed CLI and its own authentication.
-pub(super) mod codex_catalog;
+mod claude_catalog;
+pub(super) mod model_catalog;
 mod opencode_default;
 mod protocol;
 use std::env;
@@ -90,14 +91,14 @@ impl Harnesses {
 }
 
 #[derive(Default)]
-pub(super) struct CodexModels {
-    pub(super) models: Vec<codex_catalog::Model>,
+pub(super) struct ModelCatalog {
+    pub(super) models: Vec<model_catalog::Model>,
     pub(super) error: Option<String>,
     asked: bool,
-    pending: Option<Receiver<Reply<Vec<codex_catalog::Model>>>>,
+    pending: Option<Receiver<Reply<Vec<model_catalog::Model>>>>,
 }
 
-impl CodexModels {
+impl ModelCatalog {
     pub(super) fn loading(&self) -> bool {
         self.pending.is_some()
     }
@@ -109,7 +110,7 @@ pub(super) struct Client {
     detected_model: Option<String>,
     executable: Option<PathBuf>,
     checked: bool,
-    catalog: CodexModels,
+    catalog: ModelCatalog,
     jobs: Arc<Mutex<Jobs>>,
 }
 
@@ -183,7 +184,7 @@ impl Client {
         if manual.is_empty() { self.detected_model().unwrap_or_default() } else { manual }
     }
 
-    pub(super) fn codex_models(&mut self, ctx: &egui::Context, refresh: bool) -> &CodexModels {
+    pub(super) fn models(&mut self, ctx: &egui::Context, refresh: bool) -> &ModelCatalog {
         if let Some(result) = self.catalog.pending.as_ref().and_then(super::poll) {
             self.catalog.pending = None;
             match result {
@@ -198,7 +199,7 @@ impl Client {
             self.discover();
             self.catalog.asked = true;
             self.catalog.error = None;
-            match self.request().and_then(|req| super::background(ctx, move || codex_catalog::list(&req))) {
+            match self.request().and_then(|req| super::background(ctx, move || model_catalog::list(&req))) {
                 Ok(rx) => self.catalog.pending = Some(rx),
                 Err(error) => self.catalog.error = Some(error),
             }
@@ -206,19 +207,19 @@ impl Client {
         &self.catalog
     }
 
-    pub(super) fn cached_catalog(&self) -> &CodexModels {
+    pub(super) fn cached_catalog(&self) -> &ModelCatalog {
         &self.catalog
     }
 
-    pub(super) fn known_codex_models(&self) -> &[codex_catalog::Model] {
+    pub(super) fn known_models(&self) -> &[model_catalog::Model] {
         &self.catalog.models
     }
 
     #[cfg(test)]
-    pub(super) fn with_codex_models(&mut self, models: Vec<codex_catalog::Model>) {
+    pub(super) fn with_models(&mut self, models: Vec<model_catalog::Model>) {
         self.checked = true;
-        self.executable = Some(PathBuf::from("codex-fixture"));
-        self.catalog = CodexModels { asked: true, models, ..Default::default() };
+        self.executable = Some(PathBuf::from(self.kind.executable_name()));
+        self.catalog = ModelCatalog { asked: true, models, ..Default::default() };
     }
 
     pub(super) fn settings(&mut self, ui: &mut egui::Ui) {
@@ -239,26 +240,30 @@ impl Client {
                 tl!("Enter a built-in provider and model. To connect a provider, run opencode auth login in Terminal."),
             ),
         };
-        if self.kind == Kind::Codex {
-            ui.label(tl!("Codex model"));
+        if matches!(self.kind, Kind::Codex | Kind::Claude) {
+            let label = if self.kind == Kind::Codex { tl!("Codex model") } else { tl!("Claude model (optional)") };
             let selected = if self.model.trim().is_empty() { tl!("Default model") } else { self.model.trim() };
-            super::picker_rows::settings_dropdown(ui, tl!("Codex model"), selected.to_owned(), |ui| {
-                if let Some(model) = super::model_picker::codex_choices(ui, self, true) {
+            super::picker_rows::settings_dropdown(ui, label, selected.to_owned(), |ui| {
+                if let Some(model) = super::model_picker::cli_choices(ui, self, true) {
                     self.model = model;
                     ui.close();
                 }
             });
-            ui.collapsing(tl!("Enter a model ID manually"), |ui| {
-                connection::setting(ui, tl!("Model ID"), tl!("Enter the provider’s model ID"), &mut self.model, 128, None);
+            super::settings_form::detail(ui, |ui| {
+                ui.collapsing(tl!("Enter a model ID manually"), |ui| {
+                    connection::setting(ui, tl!("Model ID"), tl!("Enter the provider’s model ID"), &mut self.model, 128, None);
+                });
             });
         } else {
             connection::setting(ui, label, hint, &mut self.model, 128, None);
         }
-        ui.small(info);
-        if ui.small_button(tl!("Check installation")).clicked() {
-            self.checked = false;
-            self.catalog.asked = false;
-        }
+        super::settings_form::detail(ui, |ui| {
+            super::settings_form::hint(ui, info);
+            if ui.add(egui::Button::new(tl!("Check installation")).frame_when_inactive(false)).clicked() {
+                self.checked = false;
+                self.catalog.asked = false;
+            }
+        });
     }
 
     pub(super) fn request(&self) -> Reply<Request> {
