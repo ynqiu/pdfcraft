@@ -131,8 +131,8 @@ fn title_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
             break;
         }
         if let Some(doc) = app.session.get(view.id) {
-            let mut tab = Tab::new(doc.name.clone()).icon(IconId::new("file-text"));
-            // Long file names can elide in the strip. Reserve a readable prefix and its icons;
+            let mut tab = Tab::new(doc.name.clone()).closable(false);
+            // Long file names can elide in the strip. Reserve a readable prefix;
             // short titles give the remaining space back to the search field.
             let tab_width = tab.measure_in(ui, Proposal::Ideal).x.min(5.0 * icon_slot);
             search_room -= tab_width + gap;

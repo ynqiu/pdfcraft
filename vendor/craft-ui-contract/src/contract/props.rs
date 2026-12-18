@@ -8,6 +8,13 @@ use craft_behavior::DocKey;
 use craft_theme::{ControlSize, Variant};
 use egui::{AsIdSalt, Id, IdSalt};
 
+/// Width and side insets a host can offer a control whose title elides in a crowded row.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ElidedWidth {
+    pub(crate) min_width: f32,
+    pub(crate) side_inset: f32,
+}
+
 /// What every component carries: the props the pipeline reads at step 1.
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
@@ -39,6 +46,7 @@ pub struct Common {
     pub(crate) ltr_axis: bool,
     /// A leaf's `Props::sizing`; a container or collection keeps it in its `ContainerProps`.
     pub(crate) sizing: Option<Sizing>,
+    pub(crate) elision: Option<ElidedWidth>,
 }
 
 impl Common {
@@ -64,6 +72,7 @@ impl Common {
             command_scope: None,
             ltr_axis: false,
             sizing: None,
+            elision: None,
         }
     }
 }
@@ -85,6 +94,13 @@ pub trait Props: Meta + Sized {
     /// Takes its id from `source`: a pattern passes the id its caller gave it on to the component it shows.
     fn id_source(mut self, source: IdSource) -> Self {
         self.common_mut(Internal::new()).id = source;
+        self
+    }
+
+    /// Lets a row shrink this elidable control to a shorter prefix. Width includes both
+    /// insets. The ideal measurement still uses the full label and accessibility name.
+    fn elide_to(mut self, min_width: f32, side_inset: f32) -> Self {
+        self.common_mut(Internal::new()).elision = Some(ElidedWidth { min_width: min_width.max(0.0), side_inset: side_inset.max(0.0) });
         self
     }
 
@@ -248,6 +264,7 @@ pub struct Resolved<'p> {
     pub(crate) ltr_axis: bool,
     /// `Common.sizing`: a leaf's own sizing.
     pub(crate) sizing: Option<Sizing>,
+    pub(crate) elision: Option<ElidedWidth>,
     /// The padding the shape's props add on every side, over the style's: a collection's `ContainerProps::pad`.
     pub(crate) pad: f32,
     /// `Common.description`.

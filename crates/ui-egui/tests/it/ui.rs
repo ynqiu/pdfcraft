@@ -1296,9 +1296,38 @@ fn tabs_shrink_to_fit_then_arrows_step_through_them_and_open_stays_in_sight() {
 }
 
 #[test]
+fn long_document_names_share_the_row_when_many_papers_are_open() {
+    use egui::accesskit::Role;
+    let name = |i| format!("Paper {i:02} — A long title with a subtitle and supplementary information.pdf");
+    let mut h = harness(move |app| {
+        for i in 0..4 {
+            app.open_bytes(&egui::Context::default(), &name(i), None, FIXTURE.to_vec()).unwrap();
+        }
+    });
+    let spacious = h.get_by_role_and_label(Role::Tab, &name(0)).rect();
+    let ctx = h.ctx.clone();
+    for i in 4..15 {
+        h.state_mut().open_bytes(&ctx, &name(i), None, FIXTURE.to_vec()).unwrap();
+    }
+    h.run_steps(5);
+    let mut last = None;
+    for i in 0..15 {
+        let tab = h.get_by_role_and_label(Role::Tab, &name(i)).rect();
+        assert!(tab.width() < spacious.width() && tab.width() >= tab.height());
+        assert!(last.is_none_or(|right| tab.left() >= right - 0.5));
+        last = Some(tab.right());
+    }
+    assert!(h.query_by_label("More tabs").is_none());
+    h.get_by_role_and_label(Role::Tab, &name(8)).click();
+    h.run_steps(3);
+    assert_eq!(h.state().active, Some(8));
+    h.get_by_role_and_label(Role::Button, &format!("Close {}", name(8)));
+}
+
+#[test]
 fn the_wheel_reveals_overflowing_document_tabs_without_switching_documents() {
     use egui::accesskit::Role;
-    const COUNT: usize = 20;
+    const COUNT: usize = 48;
     let name = |i: usize| format!("Statement {i:02} for the office records, scanned.pdf");
     let mut h = harness(move |app| {
         for i in 0..COUNT {

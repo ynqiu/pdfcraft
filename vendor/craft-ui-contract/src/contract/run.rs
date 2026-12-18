@@ -963,7 +963,7 @@ fn sense_steps(p: &mut Pass<'_, '_, '_>, ui: &mut Ui, host_at: Option<ShowAt>, e
     // 7 parts
     p.trace.mark(Step::Parts);
     let flow = Flow::new(rect, rtl);
-    let content_rect = flow.inset(steps::padding(e.padding(rect), resolved.pad));
+    let content_rect = flow.inset(steps::padding(e.padding(rect), resolved));
     let mut parts = PartsStep { decls: Default::default(), rovings: Vec::new(), scrolls: Vec::new(), text: super::text::TextStep::default() };
     if !inert && facts.text() {
         parts.text.commit_now = focus::commit_now(&ctx) == Some(id);
@@ -1312,7 +1312,7 @@ fn report_steps(p: &mut Pass<'_, '_, '_>, ui: &mut Ui, env: &Env, h: &HostStep) 
     // inert run never reaches this step.
     if (facts.parts || e.declares_parts()) && e.parts_value_changed() {
         let flow = Flow::new(h.rect, h.rtl);
-        let content_rect = flow.inset(steps::padding(e.padding(h.rect), resolved.pad));
+        let content_rect = flow.inset(steps::padding(e.padding(h.rect), resolved));
         let mut current = PartsStep { decls: Default::default(), rovings: Vec::new(), scrolls: Vec::new(), text: super::text::TextStep::default() };
         let input = MeasureIn { ui: &*ui, env, proposal: Proposal::Ideal, room: p.room };
         e.parts(h.rect, flow, content_rect, &mut current, &input, h.rtl);

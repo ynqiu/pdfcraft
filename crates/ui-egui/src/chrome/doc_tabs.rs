@@ -82,6 +82,15 @@ pub(crate) fn strip(app: &mut PdfCraftApp, ui: &mut egui::Ui, place: Place) {
         strip
     };
     let show_strip = |ui: &mut egui::Ui, strip: TabStrip<'_, StripTab>| {
+        let tokens = &Env::of(ui).tokens;
+        let inset = tokens.space.gap.tight;
+        // Keep a useful mouse target and room for a short title, even on the current
+        // tab where the close button shares the slot. The strip fits all titles before
+        // falling back to its overflow menu when even those targets cannot fit.
+        let min_width = tokens.size.bar.tab + tokens.space.pad.regular * 2.0;
+        // Give inactive tabs their usual Close button while titles have room.
+        // In a crowded strip only the active tab spends title space on it.
+        let roomy = ui.available_width() >= item_count as f32 * min_width * 3.0;
         strip.show_items(ui, &source, &mut |key, icx| {
             let Some(item) = entries_ref.iter().find(|entry| &entry.key == key) else {
                 return Tab::new("").closable(false);
@@ -95,7 +104,8 @@ pub(crate) fn strip(app: &mut PdfCraftApp, ui: &mut egui::Ui, place: Place) {
             } else {
                 Tab::new(item.label.clone())
             }
-            .closable(item.closable);
+            .elide_to(min_width, inset)
+            .closable(item.closable && (roomy || selected.as_ref() == Some(key)));
             if let Some(icon) = &item.icon {
                 tab = tab.icon(icon.clone());
             }
@@ -173,7 +183,7 @@ fn build_strip_entries(app: &mut PdfCraftApp, ui: &egui::Ui, place: Place) -> (V
             modified,
             closable: !view.pinned,
             tooltip,
-            icon: if view.pinned { Some(IconId::new("pin")) } else { (!modified).then(|| IconId::new("file-text")) },
+            icon: view.pinned.then(|| IconId::new("pin")),
         });
     }
 

@@ -43,6 +43,9 @@ pub(crate) fn measure(style: &dyn StyleView, input: &MeasureIn<'_>, content: Vec
         _ => metrics.min_size,
     };
     let mut size = padded(style, content + extent, resolved).max(floor);
+    if input.proposal == Proposal::Min && let Some(elision) = resolved.elision {
+        size.x = size.x.min(elision.min_width.max(floor.x));
+    }
     if input.proposal != Proposal::Min && sizing != Some(Sizing::Content) {
         size.x = size.x.max(input.room.map_or(metrics.ideal_width, |room| metrics.ideal_width.min(room)));
     }
@@ -57,14 +60,16 @@ pub(crate) fn whole(style: &dyn StyleView, content: Vec2, extent: Vec2, resolved
 
 /// `content` plus the padding of the style and the props.
 fn padded(style: &dyn StyleView, content: Vec2, resolved: &Resolved<'_>) -> Vec2 {
-    let padding = padding(style.metrics().padding, resolved.pad);
+    let padding = padding(style.metrics().padding, resolved);
     content + Vec2::new(padding.start + padding.end, padding.top + padding.bottom)
 }
 
 /// The padding between the component's edge and its content: `padding` (the style's, or `Component::padding` where
 /// the component is shown), and `pad` on every side that the shape's props add (`Resolved::pad`).
-pub(crate) fn padding(padding: Insets, pad: f32) -> Insets {
-    Insets::new(padding.start + pad, padding.end + pad, padding.top + pad, padding.bottom + pad)
+pub(crate) fn padding(padding: Insets, resolved: &Resolved<'_>) -> Insets {
+    let pad = resolved.pad;
+    let side = |inset: f32| resolved.elision.map_or(inset, |e| inset.min(e.side_inset));
+    Insets::new(side(padding.start) + pad, side(padding.end) + pad, padding.top + pad, padding.bottom + pad)
 }
 
 /// The read view `measure` and `parts` get. Its room is the content's: the parent's room less the padding
@@ -75,7 +80,7 @@ pub(crate) fn measure_cx<'a, C: Component>(
     resolved: &'a Resolved<'a>,
     value: Option<&'a ValueOf<C>>,
 ) -> MeasureCx<'a, C> {
-    let padding = padding(ComponentStyle::metrics(style).padding, resolved.pad);
+    let padding = padding(ComponentStyle::metrics(style).padding, resolved);
     MeasureCx {
         env: input.env.view(),
         style,
