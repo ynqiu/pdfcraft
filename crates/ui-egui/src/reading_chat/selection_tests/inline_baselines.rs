@@ -15,8 +15,12 @@ fn visible_glyphs(source: &str, width: f32, zoom: f32) -> Vec<(char, egui::Pos2)
             },
         );
     harness.run_steps(4);
+    painted_glyphs(harness.output())
+}
+
+fn painted_glyphs(output: &egui::FullOutput) -> Vec<(char, egui::Pos2)> {
     let mut ink = Vec::new();
-    for clipped in &harness.output().shapes {
+    for clipped in &output.shapes {
         let egui::Shape::Text(text) = &clipped.shape else { continue };
         for row in &text.galley.rows {
             for glyph in &row.glyphs {
@@ -66,4 +70,36 @@ fn inline_math_shares_the_painted_prose_baseline_across_zoom_and_wrapping() {
             }
         }
     }
+}
+
+#[test]
+fn selecting_formula_text_preserves_its_typeset_ink() {
+    let mut measurements = markdown::Measurements::default();
+    let mut h = Harness::builder().with_size(egui::vec2(640., 240.)).with_context_setup(PdfCraftApp::install_runtime).build_ui(|ui| {
+        markdown::show(ui, "前 $I,X,Y,Z$ 再把 $X$ 变成 $Z$ 后。", &mut measurements, None);
+    });
+    h.run_steps(4);
+    let unselected = painted_glyphs(h.output());
+    let glyph_pos = |needle| unselected.iter().find(|(ch, _)| *ch == needle).unwrap().1 - egui::vec2(0., 4.);
+    let (from, to) = (glyph_pos('前'), glyph_pos('后'));
+    h.hover_at(from);
+    h.step();
+    h.drag_at(from);
+    h.step();
+    h.hover_at(to);
+    h.step();
+    h.event(egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
+    h.step();
+    h.event(egui::Event::Copy);
+    h.step();
+    assert!(h.output().platform_output.commands.iter().any(|cmd| matches!(cmd, egui::OutputCommand::CopyText(text) if text.contains("I,X,Y,Z"))));
+    assert!(
+        h.output().shapes.iter().any(|entry| {
+            let egui::Shape::Text(text) = &entry.shape else { return false };
+            text.galley.text() == "I,X,Y,Z"
+                && text.galley.rows.iter().any(|row| row.visuals.mesh.vertices.iter().any(|v| v.uv == egui::epaint::WHITE_UV && v.color.a() > 0))
+        }),
+        "the selected formula still needs its highlight"
+    );
+    assert_eq!(painted_glyphs(h.output()), unselected, "selecting a formula should paint only the selection background under its existing glyphs");
 }

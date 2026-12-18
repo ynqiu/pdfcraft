@@ -587,7 +587,11 @@ impl Layout {
             let hit = ui.interact(Rect::from_min_size(top, size), response.id.with(index), Sense::click_and_drag());
             hit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), line.selection.text()));
             if ui.is_rect_visible(hit.rect) || (ui.is_visible() && has_selection) {
+                // egui recolours even transparent glyphs on selection. Show the highlight
+                // behind the typeset formula while keeping its linear copy text invisible.
+                let selected_ink = std::mem::replace(&mut ui.visuals_mut().selection.stroke.color, Color32::TRANSPARENT);
                 egui::text_selection::LabelSelectionState::label_text_selection(ui, &hit, top, Arc::clone(&line.selection), ink, egui::Stroke::NONE);
+                ui.visuals_mut().selection.stroke.color = selected_ink;
                 #[cfg(target_os = "macos")]
                 if hit.dragged_by(egui::PointerButton::Primary) {
                     crate::app::note_text_drag(ui.ctx());
