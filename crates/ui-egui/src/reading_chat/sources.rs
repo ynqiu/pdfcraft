@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use craft::host::{PickRequest, Picked};
 use craft::ui::runtime::access::{Politeness, announce};
 
-use super::{DocId, PdfCraftApp, Reply, Service, local_search, search_plan, web_search};
+use super::{DocId, PdfCraftApp, Reply, Service, local_search, picker_rows, search_plan, web_search};
 
 pub(super) enum Action {
     Files,
@@ -21,26 +21,26 @@ pub(super) fn menu(ui: &mut egui::Ui, paths: &[PathBuf], disabled: &mut bool) ->
     let mut action = None;
     let label = tl!("Sources");
     let summary = if *disabled { tl!("Manual search") } else { tl!("Automatic search") };
-    super::picker_rows::settings_dropdown(ui, label, format!("{label} · {summary}"), |ui| {
+    picker_rows::settings_dropdown(ui, label, format!("{label} · {summary}"), |ui| {
         let mut automatic = !*disabled;
-        if super::picker_rows::checkbox(ui, &mut automatic, tl!("Automatic search")).changed() {
+        if picker_rows::checkbox(ui, &mut automatic, tl!("Automatic search")).changed() {
             *disabled = !automatic;
         }
         ui.separator();
-        if ui.button(tl!("Add files…")).clicked() {
+        if picker_rows::action(ui, tl!("Add files…")).clicked() {
             action = Some(Action::Files);
         }
-        if ui.button(tl!("Choose a search folder…")).clicked() {
+        if picker_rows::action(ui, tl!("Choose a search folder…")).clicked() {
             action = Some(Action::Folder);
         }
-        if ui.button(tl!("Search the web")).clicked() {
+        if picker_rows::action(ui, tl!("Search the web")).clicked() {
             action = Some(Action::Web);
         }
         if !paths.is_empty() {
             ui.separator();
             for (index, path) in paths.iter().enumerate() {
                 let label = crate::i18n::fmt(tl!("Remove source {name}"), &[("name", &name(path))]);
-                if ui.button(label).on_hover_text(path.display().to_string()).clicked() {
+                if picker_rows::action(ui, &label).on_hover_text(path.display().to_string()).clicked() {
                     action = Some(Action::Remove(index));
                 }
             }
