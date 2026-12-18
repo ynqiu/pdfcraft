@@ -28,7 +28,7 @@ pub(super) fn menu(ui: &mut egui::Ui, paths: &[PathBuf], disabled: &mut bool) ->
         if ui.button(tl!("Add files…")).clicked() {
             action = Some(Action::Files);
         }
-        if ui.button(tl!("Search a folder…")).clicked() {
+        if ui.button(tl!("Choose a search folder…")).clicked() {
             action = Some(Action::Folder);
         }
         if ui.button(tl!("Search the web")).clicked() {
@@ -37,7 +37,7 @@ pub(super) fn menu(ui: &mut egui::Ui, paths: &[PathBuf], disabled: &mut bool) ->
         if !paths.is_empty() {
             ui.separator();
             for (index, path) in paths.iter().enumerate() {
-                let label = crate::i18n::fmt(tl!("Remove {name}"), &[("name", &name(path))]);
+                let label = crate::i18n::fmt(tl!("Remove source {name}"), &[("name", &name(path))]);
                 if ui.button(label).on_hover_text(path.display().to_string()).clicked() {
                     action = Some(Action::Remove(index));
                 }
@@ -56,7 +56,7 @@ pub(super) fn apply(app: &mut PdfCraftApp, ctx: &egui::Context, id: DocId, actio
         Action::Files => {
             PickRequest::open_many("reading.sources").title(tl!("Add files…")).filter(tl!("PDF and text files"), local_search::EXTENSIONS)
         }
-        Action::Folder => PickRequest::folder("reading.sources.folder").title(tl!("Search a folder…")),
+        Action::Folder => PickRequest::folder("reading.sources.folder").title(tl!("Choose a search folder…")),
         Action::Web => {
             let draft = &mut reading.conversations.entry((id, reading.service)).or_default().draft;
             if super::slash::web_query(draft).is_none() {

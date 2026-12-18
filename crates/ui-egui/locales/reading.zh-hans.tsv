@@ -257,9 +257,9 @@
 	Sources	来源
 	Automatic search	自动搜索
 	Add files…	添加文件…
-	Search a folder…	选择搜索文件夹…
+	Choose a search folder…	选择搜索文件夹…
 	Search the web	搜索网页
-	Remove {name}	移除 {name}
+	Remove source {name}	移除来源 {name}
 	Local sources: {names}	本地来源：{names}
 	Source removed.	已移除来源。
 	{count} local sources selected.	已选择 {count} 个本地来源。
