@@ -8,6 +8,7 @@ use super::transcript::{HistoryViewport, selectable_label};
 
 use std::sync::Arc;
 
+use craft::ui::{runtime::env::Env, style::rgba_color};
 use craft_flow::{FBlock, FTable, Fmt, Inline, Kind, ListInfo, Para};
 use egui::cache::{ComputerMut, FrameCache};
 use egui::text::{LayoutJob, TextFormat};
@@ -179,12 +180,23 @@ fn group_blocks(blocks: Vec<FBlock>) -> Vec<Block> {
     grouped
 }
 
+// A wide or detached sidebar should still read as a column of prose. Tables and code
+// retain the available working width, while narrow sidebars use every available point.
+fn prose_width(ui: &Ui, em: f32) -> f32 {
+    ui.available_width().min(40.0 * em)
+}
+
 pub(super) fn show(ui: &mut Ui, source: &str, measured: &mut Measurements, visible: Option<HistoryViewport<'_>>) {
-    let scale = super::text_zoom::scale(ui);
+    let em = Env::of(ui).tokens.typography.body_large.size;
     let answer = ui.memory_mut(|memory| Arc::clone(memory.caches.cache::<FrameCache<Arc<Answer>, Parse>>().get(source)));
     match answer.as_ref() {
         Answer::Plain(plain) => {
-            let response = plain.show(ui, source, scale);
+            let response = ui
+                .scope(|ui| {
+                    ui.set_max_width(prose_width(ui, em));
+                    plain.show(ui, source, em)
+                })
+                .inner;
             if let Some(v) = visible {
                 v.item(1, 1).record(response.rect, ui.clip_rect());
             }
@@ -195,59 +207,103 @@ pub(super) fn show(ui: &mut Ui, source: &str, measured: &mut Measurements, visib
                 measured.tables.clear();
                 measured.fingerprint = Some(*fingerprint);
             }
-            for (index, block) in blocks.iter().enumerate() {
-                let visible = visible.map(|v| v.item(1, index + 1));
-                if let Some(size) = measured.sizes.get(index)
-                    && let Some(visible) = visible
-                {
-                    let top = ui.next_widget_position().y;
-                    if !visible.keeps_row(top, size.y) {
-                        ui.allocate_space(*size);
-                        continue;
+            ui.scope(|ui| {
+                let widget_gap = ui.spacing().item_spacing.y;
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for (index, block) in blocks.iter().enumerate() {
+                    if index > 0 {
+                        ui.add_space(block_gap(&blocks[index - 1], block) * em);
+                    }
+                    let visible = visible.map(|v| v.item(1, index + 1));
+                    if let Some(size) = measured.sizes.get(index)
+                        && let Some(visible) = visible
+                    {
+                        let top = ui.next_widget_position().y;
+                        if !visible.keeps_row(top, size.y) {
+                            ui.allocate_space(*size);
+                            continue;
+                        }
+                    }
+                    let rect = ui
+                        .push_id(index, |ui| {
+                            ui.spacing_mut().item_spacing.y = widget_gap;
+                            show_block(ui, block, measured, index, visible, em);
+                        })
+                        .response
+                        .rect;
+                    if let Some(v) = visible
+                        && !matches!(block, Block::Table(_))
+                    {
+                        v.record(rect, ui.clip_rect());
+                    }
+                    let size = rect.size();
+                    if let Some(old) = measured.sizes.get_mut(index) {
+                        *old = size;
+                    } else {
+                        measured.sizes.push(size);
                     }
                 }
-                let rect = ui.push_id(index, |ui| show_block(ui, block, measured, index, visible, scale)).response.rect;
-                if let Some(v) = visible
-                    && !matches!(block, Block::Table(_))
-                {
-                    v.record(rect, ui.clip_rect());
-                }
-                let size = rect.size();
-                if let Some(old) = measured.sizes.get_mut(index) {
-                    *old = size;
-                } else {
-                    measured.sizes.push(size);
-                }
+            });
+        }
+    }
+}
+
+fn block_gap(previous: &Block, next: &Block) -> f32 {
+    let heading = |b: &Block| matches!(b, Block::Paragraph(p, _) if matches!(p.kind, Kind::Title | Kind::Heading(_)));
+    if heading(previous) {
+        0.3
+    } else if heading(next) {
+        1.0
+    } else if matches!((previous, next), (Block::Paragraph(_, Some(_)), Block::Paragraph(_, Some(_)))) {
+        0.2
+    } else if matches!((previous, next), (Block::Paragraph(a, _), Block::Paragraph(b, _)) if a.kind == Kind::Quote && b.kind == Kind::Quote) {
+        0.0
+    } else {
+        0.65
+    }
+}
+
+fn show_block(ui: &mut Ui, block: &Block, measured: &mut Measurements, index: usize, visible: Option<HistoryViewport<'_>>, em: f32) {
+    match block {
+        Block::Table(table) => table::show(ui, table, measured.tables.entry(index).or_default(), visible, em),
+        Block::Code(code) => {
+            Frame::new().inner_margin(Env::of(ui).tokens.space.pad.control).corner_radius(4).fill(ui.visuals().code_bg_color).show(ui, |ui| {
+                selectable_label(ui, Label::new(RichText::new(code).monospace().size(em * 0.93).line_height(Some(em * 1.45))).wrap());
+            });
+        }
+        Block::Paragraph(p, marker) => {
+            ui.set_max_width(prose_width(ui, em));
+            if p.kind == Kind::Rule {
+                ui.separator();
+            } else if let Some((depth, marker)) = marker {
+                ui.horizontal_top(|ui| {
+                    let inset = (*depth as f32 * em).min(ui.available_width() * 0.25);
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    ui.add_space(inset);
+                    let gutter = (em * 1.45)
+                        .max(ui.fonts_mut(|f| f.layout_no_wrap(marker.clone(), FontId::proportional(em), ui.visuals().text_color())).size().x);
+                    let align = if ui.layout().prefer_right_to_left() { egui::Align::Min } else { egui::Align::Max };
+                    ui.allocate_ui_with_layout(egui::vec2(gutter, 0.0), egui::Layout::top_down(align), |ui| {
+                        selectable_label(ui, Label::new(RichText::new(marker).size(em).line_height(Some(body_leading(em)))).halign(align));
+                    });
+                    ui.add_space(em * 0.4);
+                    ui.vertical(|ui| inlines(ui, p, false, em));
+                });
+            } else if p.kind == Kind::Quote {
+                let margin = egui::Margin::symmetric((em * 0.8).round() as i8, (em * 0.18).round() as i8);
+                let r = Frame::new().inner_margin(margin).show(ui, |ui| inlines(ui, p, false, em)).response.rect;
+                let x = if ui.style().right_to_left { r.right() } else { r.left() };
+                let tokens = &Env::of(ui).tokens;
+                ui.painter().vline(x, r.y_range(), Stroke::new(tokens.stroke.thick, rgba_color(tokens.color.line.control_edge)));
+            } else {
+                inlines(ui, p, false, em);
             }
         }
     }
 }
 
-fn show_block(ui: &mut Ui, block: &Block, measured: &mut Measurements, index: usize, visible: Option<HistoryViewport<'_>>, scale: f32) {
-    match block {
-        Block::Table(table) => table::show(ui, table, measured.tables.entry(index).or_default(), visible, scale),
-        Block::Code(code) => {
-            Frame::new().inner_margin(7).corner_radius(4).fill(ui.visuals().code_bg_color).show(ui, |ui| {
-                selectable_label(ui, Label::new(RichText::new(code).monospace()).wrap());
-            });
-        }
-        Block::Paragraph(p, marker) => {
-            if p.kind == Kind::Rule {
-                ui.separator();
-            } else if let Some((indent, marker)) = marker {
-                ui.horizontal_top(|ui| {
-                    ui.add_space((*indent as f32 * 12.).min(ui.available_width() * 0.25));
-                    selectable_label(ui, Label::new(marker));
-                    ui.vertical(|ui| inlines(ui, p, false, scale));
-                });
-            } else if p.kind == Kind::Quote {
-                let r = Frame::new().inner_margin(7).show(ui, |ui| inlines(ui, p, false, scale)).response.rect;
-                ui.painter().vline(r.left(), r.y_range(), Stroke::new(2.0, ui.visuals().weak_text_color()));
-            } else {
-                inlines(ui, p, false, scale);
-            }
-        }
-    }
+fn body_leading(em: f32) -> f32 {
+    em * 1.55
 }
 
 fn list_marker(numbers: &mut Vec<Option<u32>>, list: Option<ListInfo>) -> Option<(usize, String)> {
@@ -269,7 +325,7 @@ fn list_marker(numbers: &mut Vec<Option<u32>>, list: Option<ListInfo>) -> Option
     Some((depth, marker))
 }
 
-fn inlines(ui: &mut Ui, paragraph: &Para, header: bool, scale: f32) {
+fn inlines(ui: &mut Ui, paragraph: &Para, header: bool, em: f32) {
     #[cfg(test)]
     super::selection_tests::PARAGRAPH_LAYOUTS.with(|count| count.set(count.get() + 1));
     let heading = match paragraph.kind {
@@ -277,12 +333,19 @@ fn inlines(ui: &mut Ui, paragraph: &Para, header: bool, scale: f32) {
         Kind::Title => Some(1),
         _ => None,
     };
-    let size = scale
+    if let Some(level) = heading {
+        ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
+            node.set_role(egui::accesskit::Role::Heading);
+            node.set_level(usize::from(level));
+            node.set_label(paragraph.text());
+        });
+    }
+    let size = em
         * match heading {
-            Some(1) => 21.0,
-            Some(2) => 19.0,
-            Some(_) => 17.0,
-            None => 15.0,
+            Some(1) => 1.45,
+            Some(2) => 1.25,
+            Some(_) => 1.12,
+            None => 1.0,
         };
     let mixed_widgets = paragraph.inlines.iter().any(|i| match i {
         Inline::Text(_, fmt) => fmt.link.is_some(),
@@ -312,7 +375,13 @@ fn inlines(ui: &mut Ui, paragraph: &Para, header: bool, scale: f32) {
                 _ => continue,
             };
             let url = fmt.link.as_deref().and_then(|s| pdfcraft_engine::links::document_url(s).ok());
-            let ink = if url.is_some() { ui.visuals().hyperlink_color } else { ui.visuals().text_color() };
+            let ink = if url.is_some() {
+                ui.visuals().hyperlink_color
+            } else if heading.is_some() || header {
+                ui.visuals().strong_text_color()
+            } else {
+                ui.visuals().text_color()
+            };
             let font = if fmt.code {
                 FontId::monospace(size)
             } else if fmt.bold || heading.is_some() || header {
@@ -322,7 +391,7 @@ fn inlines(ui: &mut Ui, paragraph: &Para, header: bool, scale: f32) {
             };
             let style = TextFormat {
                 font_id: font,
-                line_height: Some(size + 7.0 * scale),
+                line_height: Some(if heading.is_some() { size * 1.3 } else { body_leading(em) }),
                 color: ink,
                 italics: fmt.italic,
                 underline: if url.is_some() { Stroke::new(1.0, ink) } else { Stroke::NONE },
@@ -355,6 +424,40 @@ fn inlines(ui: &mut Ui, paragraph: &Para, header: bool, scale: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prose_wraps_to_reading_width_and_keeps_heading_list_and_quote_alignment() {
+        let body = "How light passes through the material depends on its thickness. ".repeat(12);
+        let body = body.trim_end().to_owned();
+        let source = format!("{body}\n\n## Observations\n\nResults below.\n\n9. First case\n10. Second case\n    - Nested case\n\n> Quoted result.");
+        let mut measured = Measurements::default();
+        let mut f = craft::ui::testing::Fixture::new(move |ui| show(ui, &source, &mut measured, None));
+        let lines = |f: &mut craft::ui::testing::Fixture| {
+            f.frame_shapes()
+                .into_iter()
+                .filter_map(|shape| match shape {
+                    egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.galley.rect.translate(t.pos.to_vec2()))),
+                    _ => None,
+                })
+                .collect::<std::collections::HashMap<_, _>>()
+        };
+        f.room(egui::vec2(1150.0, 1000.0)).settle();
+        let tree = f.tree();
+        assert!(tree.keys().into_iter().any(|key| tree.name_of(key) == Some("Observations") && tree.level_of(key) == Some(2)));
+        let wide = lines(&mut f);
+        let para = wide[&body];
+        let heading = wide["Observations"];
+        assert!(heading.top() - para.bottom() > wide["Results below."].top() - heading.bottom());
+        assert!((wide["First case"].left() - wide["Second case"].left()).abs() < 1.0);
+        assert!(wide["Nested case"].left() > wide["First case"].left());
+        assert!(wide["Quoted result."].left() > para.left());
+
+        f.room(egui::vec2(900.0, 1000.0)).settle();
+        assert_eq!(lines(&mut f)[&body].width(), para.width());
+        f.room(egui::vec2(320.0, 1000.0)).settle();
+        let narrow = lines(&mut f)[&body];
+        assert!(narrow.width() < para.width() && narrow.height() > para.height());
+    }
 
     #[test]
     fn reader_text_zoom_resizes_headings_links_equations_tables_and_code_together() {

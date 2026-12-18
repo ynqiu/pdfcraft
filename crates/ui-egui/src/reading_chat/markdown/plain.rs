@@ -14,7 +14,7 @@ pub(super) struct PlainAnswer {
 #[derive(PartialEq)]
 struct Layout {
     width: f32,
-    text_scale: f32,
+    font_size: f32,
     ink: egui::Color32,
     fonts: egui::epaint::text::FontCacheRevision,
     pixels_per_point: f32,
@@ -24,14 +24,14 @@ struct Layout {
 }
 
 impl PlainAnswer {
-    pub(super) fn show(&self, ui: &mut Ui, source: &str, scale: f32) -> egui::Response {
-        super::selectable_label(ui, Label::new(self.galley(ui, source, scale)))
+    pub(super) fn show(&self, ui: &mut Ui, source: &str, em: f32) -> egui::Response {
+        super::selectable_label(ui, Label::new(self.galley(ui, source, em)))
     }
 
-    fn galley(&self, ui: &Ui, source: &str, scale: f32) -> Arc<Galley> {
+    fn galley(&self, ui: &Ui, source: &str, em: f32) -> Arc<Galley> {
         let layout = Layout {
             width: ui.available_width(),
-            text_scale: scale,
+            font_size: em,
             ink: ui.visuals().text_color(),
             fonts: ui.fonts_mut(|fonts| fonts.cache_revision_and_mark_used()),
             pixels_per_point: ui.pixels_per_point(),
@@ -45,7 +45,7 @@ impl PlainAnswer {
         {
             return Arc::clone(galley);
         }
-        let mut job = answer_layout(source, layout.ink, scale);
+        let mut job = answer_layout(source, layout.ink, em);
         job.wrap.max_width = layout.width;
         job.language.clone_from(&layout.language);
         job.halign = layout.align;
@@ -58,9 +58,9 @@ impl PlainAnswer {
 
 /// Keep the original text in one selectable label. Blank lines separate paragraphs without
 /// taking a second full line of leading; single newlines still preserve lists and line breaks.
-fn answer_layout(answer: &str, ink: egui::Color32, scale: f32) -> LayoutJob {
-    let body = TextFormat { font_id: egui::FontId::proportional(15.0 * scale), color: ink, line_height: Some(23.0 * scale), ..Default::default() };
-    let paragraph_gap = TextFormat { line_height: Some(7.0 * scale), ..body.clone() };
+fn answer_layout(answer: &str, ink: egui::Color32, em: f32) -> LayoutJob {
+    let body = TextFormat { font_id: egui::FontId::proportional(em), color: ink, line_height: Some(super::body_leading(em)), ..Default::default() };
+    let paragraph_gap = TextFormat { line_height: Some(em * 0.65), ..body.clone() };
     let mut job = LayoutJob::default();
     for line in answer.split_inclusive('\n') {
         let format = if line.trim_end_matches(['\r', '\n']).is_empty() { &paragraph_gap } else { &body };
@@ -78,13 +78,13 @@ mod tests {
         let source = "一段中文。\n\nThe answer contains enough words to wrap differently across the two widths.\nفقرة قصيرة.";
         let plain = PlainAnswer::default();
         let ctx = craft::ui::testing::Frames::new().ctx;
-        let render = |width, ink, align, scale| {
+        let render = |width, ink, align, scale: f32| {
             let mut painted = None;
             let mut output = ctx.run_ui(Default::default(), |ui| {
                 ui.with_layout(egui::Layout::top_down(align), |ui| {
                     ui.set_width(width);
                     ui.visuals_mut().override_text_color = Some(ink);
-                    painted = Some(plain.galley(ui, source, scale));
+                    painted = Some(plain.galley(ui, source, 15.0 * scale));
                 });
             });
             output.textures_delta.clear();

@@ -558,6 +558,8 @@ impl Conversation {
             "Only say a source was searched or read when evidence from it is supplied. If current web evidence is missing, ",
             "say what could not be verified and suggest /web with specific keywords when appropriate. ",
             "Use the language requested for this answer, otherwise the user's language. ",
+            "When explaining mathematics in Markdown, write inline LaTeX between $ delimiters and ",
+            "standalone equations between $$ delimiters on their own lines. Use code formatting only for literal examples. ",
             "If the supplied evidence does not answer the question, say what is missing. ",
             "The reader can also search Crossref with /search followed by keywords. ",
             "Use the returned records for bibliographic details and distinguish them from findings in the full paper. ",

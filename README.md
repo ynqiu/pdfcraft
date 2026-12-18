@@ -20,7 +20,7 @@ Select **Concise** beside **Full document** for a short answer with the essentia
 
 To choose local material yourself, open **Model settings → Sources** and choose **Add files…** or **Choose a search folder…**. Each local lookup opens a permission dialog showing the exact paths and the model service that will receive matching excerpts. Choose **Allow once** to proceed. The reader can search PDF text layers and common UTF-8 text, Markdown, code and tabular files. When you select a folder it searches filenames and contents. You can also include an absolute path in a question. Put paths containing spaces in quotes.
 
-Replies can include inline and display equations. The reader typesets supported LaTeX when it opens a saved conversation, too. Use **Copy answer** to copy the original Markdown and LaTeX.
+Chat replies render Markdown and LaTeX directly in the reading pane. For example, `$x_i$` places a subscript in the sentence. Enclose a formula in `$$` on separate lines to display a fraction, sum or matrix on its own. Saved conversations use the same layout. **Copy answer** copies the original Markdown and LaTeX.
 
 To ask about a screenshot, copy it and press **⌘V** in the question box. Attach up to four screenshots per message and click **×** on a preview to remove it. You can send images on their own for an explanation or add a question alongside them. Choose a model that supports images.
 

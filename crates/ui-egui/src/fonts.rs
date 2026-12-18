@@ -11,6 +11,7 @@ use crate::i18n::{LANGUAGES, Lang};
 
 /// The family of the medium-weight interface face.
 const MEDIUM: &str = "medium";
+pub(crate) const EQUATION_FAMILY: &str = "equation";
 
 /// Maps a language to the scripts it is written in, from craft-i18n's table.
 static SCRIPTS: I18nScripts = I18nScripts;
@@ -118,7 +119,11 @@ pub fn ui_fonts(lang: Lang) -> UiFonts<'static> {
         .app_face("Inter-SemiBold", own_face(platform, "Inter-SemiBold", INTER_SEMIBOLD), std::slice::from_ref(&semibold));
     #[cfg(target_os = "macos")]
     let fonts = if !system_fonts_off && let Some(face) = installed_math_face() {
-        fonts.app_face("System Math", face.clone(), &[proportional.clone(), medium.clone(), semibold.clone()])
+        fonts.family(Family::named(EQUATION_FAMILY)).app_face(
+            "System Math",
+            face.clone(),
+            &[FontRef::named(EQUATION_FAMILY), proportional.clone(), medium.clone(), semibold.clone()],
+        )
     } else {
         fonts
     };
