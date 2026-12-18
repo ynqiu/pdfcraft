@@ -105,7 +105,7 @@ pub(super) fn submit(app: &mut PdfCraftApp, ctx: &egui::Context, id: DocId, sour
     }
     let screenshots: Vec<_> = conversation.images.iter().map(|img| Arc::clone(&img.png)).collect();
     let job = if search.is_none() && source.image {
-        match crate::reading_chat_page::snapshot(app, source.page) {
+        match crate::reading_chat_page::snapshot(app, id, source.page) {
             Ok(render) => Some(render),
             Err(error) => {
                 app.reading_chat.conversations.entry(key).or_default().error = Some(error);

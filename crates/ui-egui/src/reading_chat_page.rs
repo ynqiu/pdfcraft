@@ -1,12 +1,12 @@
 //! Capture the displayed document revision before rendering a page for the reading assistant.
 
 use crate::PdfCraftApp;
-use pdfcraft_engine::export::Exporter;
+use pdfcraft_engine::{DocId, export::Exporter};
 
 type RenderPage = Box<dyn FnOnce() -> Result<Vec<u8>, String> + Send>;
 
-pub(super) fn snapshot(app: &PdfCraftApp, page: usize) -> Result<RenderPage, String> {
-    let doc = app.active_ids().and_then(|(_, id)| app.session.get(id)).ok_or_else(|| tl!("Open a document first").to_string())?;
+pub(super) fn snapshot(app: &PdfCraftApp, id: DocId, page: usize) -> Result<RenderPage, String> {
+    let doc = app.session.get(id).ok_or_else(|| tl!("Open a document first").to_string())?;
     if !doc.allows_copying() {
         return Err(crate::copy_refused().to_string());
     }
