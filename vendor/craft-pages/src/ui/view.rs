@@ -488,6 +488,7 @@ pub struct PageView<'a> {
     go_to_place: GoToPlace,
     fill_screen: bool,
     horizontal_page_bounds: bool,
+    fit_gutter: bool,
     floating_scrollbars: bool,
     pixel_aligned_pages: bool,
     turn_per_line_event: bool,
@@ -522,6 +523,7 @@ impl<'a> PageView<'a> {
             go_to_place: GoToPlace::AfterRowAbove,
             fill_screen: false,
             horizontal_page_bounds: false,
+            fit_gutter: false,
             floating_scrollbars: false,
             pixel_aligned_pages: false,
             turn_per_line_event: false,
@@ -541,6 +543,13 @@ impl<'a> PageView<'a> {
     #[must_use]
     pub fn limit_horizontal_pan_to_pages(mut self) -> Self {
         self.horizontal_page_bounds = true;
+        self
+    }
+
+    /// Keep the theme's side gutter at Fit Width when editing tools need room around the paper.
+    #[must_use]
+    pub fn fit_width_gutter(mut self, needed: bool) -> Self {
+        self.fit_gutter = needed;
         self
     }
 
@@ -744,6 +753,7 @@ impl<'a> PageView<'a> {
             go_to_place,
             fill_screen,
             horizontal_page_bounds,
+            fit_gutter,
             floating_scrollbars,
             pixel_aligned_pages,
             turn_per_line_event,
@@ -785,6 +795,7 @@ impl<'a> PageView<'a> {
             go_to_place,
             fill_screen,
             horizontal_page_bounds,
+            fit_gutter,
             cache: RefCell::new(None),
         };
         let geo = build.of(&start);
@@ -1939,6 +1950,7 @@ struct LayoutKey {
     sizes: Vec<Size>,
     viewport: Size,
     horizontal_page_bounds: bool,
+    fit_gutter: bool,
     options: LayoutOptions,
     spacing: PageSpacing,
     fit: Fit,
@@ -1969,6 +1981,7 @@ struct Geometry<'a> {
     sizes: &'a [Size],
     viewport: Size,
     horizontal_page_bounds: bool,
+    fit_gutter: bool,
     options: LayoutOptions,
     spacing: PageSpacing,
     bodies: Option<&'a [(f64, f64)]>,
@@ -1991,6 +2004,7 @@ impl Geometry<'_> {
             sizes: self.sizes.to_vec(),
             viewport: self.viewport,
             horizontal_page_bounds: self.horizontal_page_bounds,
+            fit_gutter: self.fit_gutter,
             options,
             spacing: self.spacing,
             fit: state.fit,
@@ -2018,7 +2032,7 @@ impl Geometry<'_> {
         let options = self.layout_options(state);
         let spread = self.fill_screen && options.display == PageDisplay::TwoUp && !options.continuous;
         let row = shown_row(self.sizes.len(), state.current, &options);
-        let paper_fit = self.horizontal_page_bounds && state.fit == Fit::Width;
+        let paper_fit = self.horizontal_page_bounds && !self.fit_gutter && state.fit == Fit::Width;
         let spacing = if paper_fit { PageSpacing { side: 0.0, ..self.spacing } } else { self.spacing };
         let fitted = if spread {
             spread_fit_scale(self.sizes.get(row.clone()).unwrap_or(&[]), self.viewport, state.fit, &options, &spacing)

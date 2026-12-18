@@ -616,6 +616,11 @@ pub(crate) fn header_toolbar(app: &PdfCraftApp) -> bool {
     top_editing_layout(app) && toolbar_visible(app) && app.dock.layout().contains(&PanelId::Toolbar)
 }
 
+/// The floating quick tools need room beside the paper in their document pane.
+pub(crate) fn toolbar_over_page(app: &PdfCraftApp, pane: egui::Rect) -> bool {
+    toolbar_visible(app) && toolbar_rect(&app.dock).is_some_and(|toolbar| toolbar.intersects(pane))
+}
+
 fn toolbar_visible(app: &PdfCraftApp) -> bool {
     app.active_ids().is_some_and(|(i, _)| !app.views[i].organize) && !app.hotbar_hidden() && !(app.mode == Mode::AllTools && app.all_tools_full)
 }

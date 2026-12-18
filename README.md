@@ -4,6 +4,8 @@ A native PDF reader for macOS that lets you discuss a paper while you read it. A
 
 **[Download PdfCraft AI for Apple silicon Macs](https://github.com/ynqiu/pdfcraft-ai-reader/releases/latest/download/PdfCraft-AI-macOS-arm64.dmg)**. Open the disk image and drag **PdfCraft AI** into **Applications**. The release page includes the notes and SHA-256 checksum. [Latest release](https://github.com/ynqiu/pdfcraft-ai-reader/releases/latest)
 
+New and restored PDF tabs fit the width of the reading area by default. You can zoom manually while reading or choose a different default zoom in Preferences.
+
 With a PDF open, hover over the sun or moon in the title bar and scroll up for warmer paper or down for cooler paper. Click it to choose original, warm, or dark paper and adjust the temperature with a slider. The paper colour applies to every page, including scans.
 
 ## Chat with a PDF

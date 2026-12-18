@@ -1821,6 +1821,7 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
     // Edit a PDF: added text and images can be selected, moved and edited.
     let editing_content =
         crate::side_panels::panel_visible(app, crate::LeftPanel::Tool("edit")) || matches!(app.quick_tool, QuickTool::AddText | QuickTool::EditText);
+    let fit_gutter = editing_content || app.quick_tool == QuickTool::Crop || crate::side_panels::toolbar_over_page(app, rect);
     let chosen = app.quick_tool;
     let navigation = app.navigation_options();
     let presenting = app.views[index].presenting();
@@ -1974,6 +1975,7 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
                 .border(border)
                 .pasteboard(surround)
                 .limit_horizontal_pan_to_pages()
+                .fit_width_gutter(fit_gutter)
                 .keep(&keep)
                 .pixel_aligned_pages()
                 .turn_per_line_event(cfg!(target_os = "windows"))

@@ -146,6 +146,36 @@ impl PdfCraftApp {
 mod tests {
     use super::*;
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn reader_reopens_at_the_default_zoom_and_remembers_the_page_and_layout() {
+        let ctx = egui::Context::default();
+        let mut app = PdfCraftApp::for_unit_tests();
+        app.prefer_opening_zoom = true;
+        let blank = app.session.create_blank(400.0, 600.0, 3).unwrap();
+        app.open_bytes(&ctx, "fixture.pdf", None, blank.to_vec()).unwrap();
+        let opening = pdfcraft_engine::InitialView { page: 1, magnification: pdfcraft_engine::Magnification::Percent(200.0), ..Default::default() };
+        assert!(app.apply_edit(&ctx, pdfcraft_engine::Edit::SetInitialView(Box::new(opening))));
+        let bytes = app.session.save_bytes(app.views[0].id).unwrap().to_vec();
+        app.close_tab(0);
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("reader.pdf").to_string_lossy().into_owned();
+        app.open_bytes(&ctx, "reader.pdf", Some(path.clone()), bytes.clone()).unwrap();
+        assert_eq!((app.views[0].current(), app.views[0].fit()), (1, canvas::Fit::Width));
+        app.views[0].go_to_page(2);
+        app.views[0].view.display = canvas::PageDisplay::TwoUp;
+        app.set_option(&ctx, "zoom", "75").unwrap();
+        assert_eq!(app.views[0].fit(), canvas::Fit::None);
+        app.close_tab(0);
+        app.open_bytes(&ctx, "reader.pdf", Some(path.clone()), bytes.clone()).unwrap();
+        let view = &app.views[0];
+        assert_eq!((view.current(), view.fit(), view.view.display), (2, canvas::Fit::Width, canvas::PageDisplay::TwoUp));
+        app.close_tab(0);
+        app.set_option(&ctx, "default-zoom", "125").unwrap();
+        app.open_bytes(&ctx, "reader.pdf", Some(path), bytes).unwrap();
+        assert_eq!((app.views[0].current(), app.views[0].fit(), app.views[0].zoom()), (2, canvas::Fit::None, 1.25));
+    }
+
     /// A fixed zoom of 110 % is stored as `110%`, not with float noise, and reads back as the same zoom.
     #[test]
     fn a_fixed_zoom_round_trips_without_float_noise() {

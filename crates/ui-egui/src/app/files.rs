@@ -455,6 +455,17 @@ impl PdfCraftApp {
         // Where the reader left off wins over the file's own initial view and the zoom its
         // viewer preferences open at (#1767).
         self.apply_last_view(self.views.len() - 1);
+        if self.prefer_opening_zoom
+            && let Some(view) = self.views.last_mut()
+        {
+            view.view.fit = self.view_defaults.fit;
+            view.view.zoom = self.view_defaults.zoom;
+            // FitR would otherwise choose a new zoom on the first frame; keep its destination on screen.
+            use craft::pages::ui::GoTo;
+            if let Some(GoTo::Rect { page, rect, .. }) = view.view.go_to {
+                view.view.go_to = Some(GoTo::Point { page, at: rect.center(), view: (0.5, 0.5) });
+            }
+        }
         // After all of them, so full screen shows one fitted page and leaving it comes back to them.
         if self.full_screen()
             && let Some(view) = self.views.last_mut()
