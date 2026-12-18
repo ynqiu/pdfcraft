@@ -5291,6 +5291,12 @@ fn escape_after_marking_text_leaves_the_pinned_tool_and_keeps_the_highlight() {
     let generation = h.state().session.get(id).unwrap().edit_generation();
     assert_eq!(comments(&h)[0].subtype, "Highlight");
     assert_eq!(h.state().views[0].session.comments.primary(), Some((0, 0)));
+    open_comment_props(&mut h, 0, 0);
+    h.run_steps(2);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(h.state().comment_props.is_none(), "Escape dismisses the modal first");
+    assert_eq!(h.state().quick_tool, QuickTool::Comment(pdfcraft_ui_egui::comments::CommentTool::Highlight));
     h.key_press(egui::Key::Escape);
     h.run_steps(2);
     assert_eq!(h.state().quick_tool, QuickTool::Select);
