@@ -547,6 +547,10 @@ impl ToolFinish {
             Some(FillOutcome::Leave) => self.back_to_select = true,
             None => {}
         }
+        if self.back_to_select && matches!(cx.tool, QuickTool::Comment(_)) {
+            // A text mark may still be waiting for glyphs from another page.
+            session.clear_selection();
+        }
         if self.delete_content && session.pending_edit.is_none() {
             session.pending_edit = crate::content_ui::delete_selected(session);
         }

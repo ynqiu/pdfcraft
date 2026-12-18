@@ -32,6 +32,7 @@ impl PdfCraftApp {
         } else if matches!(self.quick_tool, QuickTool::Comment(_)) {
             if let Some(view) = self.active.and_then(|i| self.views.get_mut(i)) {
                 view.cancel_pointer_gestures(ctx);
+                view.clear_selection();
                 view.session.comments.paste = None;
                 view.session.comments.clear_selection();
             }
