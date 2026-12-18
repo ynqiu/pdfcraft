@@ -1567,6 +1567,7 @@ mod tests {
     #[test]
     fn the_top_toolbar_opens_and_closes_the_assistant_at_wide_and_narrow_widths() {
         use egui::accesskit::Role;
+        use egui_kittest::kittest::NodeT as _;
         let mut h = harness(|app| {
             app.desktop_toolbar_layout = true;
             command(app, true, &json!({})).unwrap();
