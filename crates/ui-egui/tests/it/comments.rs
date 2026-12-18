@@ -5279,6 +5279,45 @@ fn escape_with_a_fill_tool_deselects_every_comment_then_drops_the_tool() {
     assert_eq!(h.state().quick_tool, QuickTool::Select);
 }
 
+#[test]
+fn escape_after_marking_text_leaves_the_pinned_tool_and_keeps_the_highlight() {
+    let mut h = harness(|app| {
+        let ctx = egui::Context::default();
+        app.set_option(&ctx, "comment-tool-pinned", "true").unwrap();
+        app.set_option(&ctx, "quick", "highlight").unwrap();
+    });
+    highlight_text(&mut h, 4, 14);
+    let id = h.state().views[0].id;
+    let generation = h.state().session.get(id).unwrap().edit_generation();
+    assert_eq!(comments(&h)[0].subtype, "Highlight");
+    assert_eq!(h.state().views[0].session.comments.primary(), Some((0, 0)));
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert_eq!(h.state().quick_tool, QuickTool::Select);
+    assert!(h.state().views[0].session.comments.selection().is_empty());
+    assert_eq!(h.state().session.get(id).unwrap().edit_generation(), generation);
+    highlight_text(&mut h, 1, 3);
+    assert_eq!(comments(&h).len(), 1, "the next drag only selects text");
+}
+
+#[test]
+fn escape_during_an_ink_stroke_leaves_select_without_adding_the_stroke() {
+    let mut h = harness(|app| app.set_option(&egui::Context::default(), "quick", "ink").unwrap());
+    let a = at(&h, 40.0, 90.0);
+    let b = at(&h, 130.0, 60.0);
+    h.hover_at(a);
+    h.drag_at(a);
+    h.run_steps(1);
+    h.hover_at(b);
+    h.run_steps(2);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert_eq!(h.state().quick_tool, QuickTool::Select);
+    h.drop_at(b);
+    h.run_steps(3);
+    assert!(comments(&h).is_empty(), "releasing the cancelled stroke adds nothing");
+}
+
 /// A square drawn and selected with the Select tool.
 fn selected_square() -> Harness<'static, PdfCraftApp> {
     let mut h = harness(|app| app.set_option(&egui::Context::default(), "quick", "square").unwrap());

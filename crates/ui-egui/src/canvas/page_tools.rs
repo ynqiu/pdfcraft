@@ -164,6 +164,7 @@ pub(crate) struct PageTool<'a> {
     selects_text: bool,
     /// The tool host ended a gesture with a release in this pass.
     released: bool,
+    cancelled_annotation: bool,
     /// Full screen: the presenter's keys the tool took for it in this pass, applied after the run.
     presenting: bool,
     presenter_keys: Vec<(ToolKey, bool)>,
@@ -334,7 +335,7 @@ pub(crate) fn page_tool<'a>(
                         .and_then(|(page, index)| session.signature_drag.aspect_ratio(page, index).map(|r| (page, index, r)));
                     let view = &mut session.comments;
                     let map = comments::PageMap::new(cx.info, cx.pages, cx.rotation, cx.view);
-                    let annotate = CommentsTool::new(&mut view.tool, &mut view.paste, map, &mut view.tool_done, &mut view.tool_pressed)
+                    let annotate = CommentsTool::new(&mut view.tool, &mut view.paste, map, &mut view.tool_pressed)
                         .image_aspect(aspect)
                         .settings(tool, cx.comment_prefs, cx.allowed, cx.doc.comments_hidden())
                         .outcome(&mut session.pending_edit, &mut view.notice);
@@ -389,7 +390,7 @@ pub(crate) fn page_tool<'a>(
             };
             let place = FillSignTool::new(&cx, input, fill, *press);
             let map = comments::PageMap::new(cx.info, cx.pages, cx.rotation, cx.view);
-            let annotate = CommentsTool::new(&mut view.tool, &mut view.paste, map, &mut view.tool_done, &mut view.tool_pressed)
+            let annotate = CommentsTool::new(&mut view.tool, &mut view.paste, map, &mut view.tool_pressed)
                 .image_aspect(aspect)
                 .settings(tool, cx.comment_prefs, cx.allowed, cx.doc.comments_hidden())
                 .outcome(&mut session.pending_edit, &mut view.notice)
@@ -429,6 +430,7 @@ pub(crate) fn page_tool<'a>(
         tool,
         selects_text,
         released: false,
+        cancelled_annotation: false,
         presenting: cx.presenting,
         presenter_keys: Vec::new(),
         content_delete,
@@ -482,7 +484,8 @@ impl<'a> PageTool<'a> {
         let mut finish = ToolFinish {
             presenter_keys: self.presenter_keys,
             text_tool: self.selects_text.then_some(self.tool),
-            text_finished: self.released && self.selects_text,
+            text_finished: self.released && self.selects_text && !self.cancelled_annotation,
+            back_to_select: self.cancelled_annotation,
             delete_content: self.delete_content,
             ..ToolFinish::default()
         };
@@ -648,6 +651,7 @@ impl CanvasTool for PageTool<'_> {
 
     fn cancel(&mut self, reason: CancelReason, cx: &mut ToolContext<'_>) {
         self.tool_mut().cancel(reason, cx);
+        self.cancelled_annotation |= reason == CancelReason::Escape && matches!(self.tool, QuickTool::Comment(_));
     }
 
     /// The tool's claims; in full screen the presenter's page keys too.
@@ -674,6 +678,10 @@ impl CanvasTool for PageTool<'_> {
             }
         {
             self.presenter_keys.push((key.clone(), cx.mods.shift));
+            return true;
+        }
+        if matches!(key, ToolKey::Cancel) && matches!(self.tool, QuickTool::Comment(_)) {
+            self.cancel(CancelReason::Escape, cx);
             return true;
         }
         if self.tool_mut().key(key, cx) {

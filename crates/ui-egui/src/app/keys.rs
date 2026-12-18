@@ -19,16 +19,23 @@ impl PdfCraftApp {
         }
     }
 
-    /// The app's one Escape arm, run once after the tool host has taken Escape: it closes Find,
-    /// or else leaves full screen. Esc closes one thing at a time (#5302): the camera, a field, a
+    /// The app's one Escape arm, run once after the tool host has taken Escape: it closes Find, returns to Select
+    /// from a comment tool, or leaves full screen. Esc closes one thing at a time (#5302): the camera, a field, a
     /// selection and an open menu took theirs before this arm, so full screen stays while any of
     /// them is open. With Preferences ▸ Esc leaves full screen off, only ⌘L / Ctrl+L leaves it. A
     /// Combine file shown large keeps Escape for itself.
-    fn escape(&mut self, _ctx: &egui::Context) {
+    fn escape(&mut self, ctx: &egui::Context) {
         if let Some(view) = self.active.and_then(|i| self.views.get_mut(i))
             && view.escape_closes_find()
         {
             view.find = None;
+        } else if matches!(self.quick_tool, QuickTool::Comment(_)) {
+            if let Some(view) = self.active.and_then(|i| self.views.get_mut(i)) {
+                view.cancel_pointer_gestures(ctx);
+                view.session.comments.paste = None;
+                view.session.comments.clear_selection();
+            }
+            self.quick_tool = QuickTool::Select;
         } else if self.full_screen() && self.full_screen_escape_exits && self.combine_tab.preview.is_none() {
             self.set_full_screen(false);
         }
