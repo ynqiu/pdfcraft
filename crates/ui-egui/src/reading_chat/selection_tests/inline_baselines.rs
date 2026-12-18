@@ -73,6 +73,48 @@ fn inline_math_shares_the_painted_prose_baseline_across_zoom_and_wrapping() {
 }
 
 #[test]
+fn subscript_ink_straddles_the_base_line_in_prose_emphasis_and_table_cells() {
+    let source = "矩阵 $M_U$。\n\n**记录 $X_i$。**\n\n| 算符 | 索引 |\n| --- | --- |\n| 量子位 | $Z_j$ |";
+    for (width, zoom) in [(640., 1.), (260., 1.6)] {
+        let mut measured = markdown::Measurements::default();
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(width, 420.))
+            .with_pixels_per_point(2.)
+            .with_context_setup(PdfCraftApp::install_runtime)
+            .build_ui(|ui| {
+                craft::ui::runtime::env::with_env(ui, |env| env.text_zoom = Some(zoom), |ui| markdown::show(ui, source, &mut measured, None))
+            });
+        harness.run_steps(4);
+        let drawn = |expected: &[&str]| {
+            harness
+                .output()
+                .shapes
+                .iter()
+                .find_map(|entry| {
+                    let egui::Shape::Text(t) = &entry.shape else { return None };
+                    if !expected.contains(&t.galley.text()) || t.galley.job.sections[0].format.color.a() == 0 {
+                        return None;
+                    }
+                    let row = &t.galley.rows[0];
+                    let baseline = t.pos.y + row.pos.y + row.glyphs[0].pos.y;
+                    let ink = t.galley.mesh_bounds.translate(t.pos.to_vec2());
+                    entry.clip_rect.intersects(ink).then_some((ink, baseline))
+                })
+                .unwrap_or_else(|| panic!("missing visible formula glyph {expected:?}"))
+        };
+        for (base, index) in [(["M", "𝑀"], ["U", "𝑈"]), (["X", "𝑋"], ["i", "𝑖"]), (["Z", "𝑍"], ["j", "𝑗"])] {
+            let (body, baseline) = drawn(&base);
+            let (script, lower) = drawn(&index);
+            assert!(
+                lower > baseline && script.top() < baseline && script.bottom() > baseline,
+                "the {index:?} in {base:?} should tuck against the base: base {body:?} at {baseline}, index {script:?} at {lower}"
+            );
+            assert!(script.center().x > body.center().x && script.left() - body.right() < script.width());
+        }
+    }
+}
+
+#[test]
 fn selecting_formula_text_preserves_its_typeset_ink() {
     let mut measurements = markdown::Measurements::default();
     let mut h = Harness::builder().with_size(egui::vec2(640., 240.)).with_context_setup(PdfCraftApp::install_runtime).build_ui(|ui| {

@@ -136,6 +136,25 @@ impl MathBox {
     fn height(&self) -> f32 {
         self.above + self.below
     }
+
+    fn ink_bounds(&self) -> Rect {
+        let mut ink = Rect::NOTHING;
+        for (offset, mark) in &self.paint {
+            let bounds = match mark {
+                Mark::Text(galley) => galley.mesh_bounds,
+                Mark::Rule { width, weight } => Rect::from_two_pos(Pos2::ZERO, pos2(*width, 0.)).expand(weight * 0.5),
+                Mark::Path { points, weight } => {
+                    let mut bounds = Rect::NOTHING;
+                    for point in points {
+                        bounds.extend_with(point.to_pos2());
+                    }
+                    bounds.expand(weight * 0.5)
+                }
+            };
+            ink = ink.union(bounds.translate(*offset));
+        }
+        ink
+    }
 }
 
 struct Line {
@@ -243,7 +262,14 @@ impl Typesetter<'_> {
         let prefix = if before { sub.width.max(sup.width) } else { 0. };
         let x = if before { 0. } else { base.width };
         let up = -(base.above * 0.6).max(sup.below + size * 0.28);
-        let down = (base.below + size * 0.22).max(sub.above - size * 0.24);
+        // A text row reserves room for every ascender and descender in its font.
+        // Place the script against the actual ink so a capital's index meets its stem.
+        let sub_ink = sub.ink_bounds();
+        let base_ink = base.ink_bounds();
+        let mut down = (size * 0.21).max(base_ink.bottom() + size * 0.16).max(-sub_ink.top() - size * 0.37);
+        if sup.width > 0. {
+            down = down.max(up + sup.ink_bounds().bottom() + size * 0.15 - sub_ink.top());
+        }
         let mut out = MathBox::default();
         if prefix > 0. {
             out.place(base, prefix, 0.);
@@ -333,18 +359,7 @@ impl Typesetter<'_> {
 
     /// Place the accent relative to the actual ink so a small x and a tall fraction both clear it.
     fn accent(&self, chr: char, mut base: MathBox, size: f32) -> MathBox {
-        let ink_top = base
-            .paint
-            .iter()
-            .map(|(pos, mark)| {
-                pos.y
-                    + match mark {
-                        Mark::Text(g) => g.mesh_bounds.top(),
-                        Mark::Rule { weight, .. } => -weight / 2.,
-                        Mark::Path { points, weight } => points.iter().map(|p| p.y).fold(f32::INFINITY, f32::min) - weight / 2.,
-                    }
-            })
-            .fold(f32::INFINITY, f32::min);
+        let ink_top = base.ink_bounds().top();
         let y = if ink_top.is_finite() { ink_top } else { -base.above } - size * 0.1;
         let width = base.width.max(size * 0.3);
         let weight = (size * 0.065).max(0.7);
