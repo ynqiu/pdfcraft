@@ -50,7 +50,7 @@ fn local_sources_are_managed_in_model_settings() {
     h.run_steps(12);
 
     assert!(h.query_all_by_label("Sources").next().is_none());
-    assert!(h.query_all_by_label("Local sources: notes.md").next().is_some());
+    assert!(h.query_all_by_value("Local sources: notes.md").next().is_some());
     h.get_by_label("Model settings").click();
     h.run_steps(4);
     assert!(h.query_all_by_role_and_label(Role::MultilineTextInput, "Question").next().is_none());
@@ -79,7 +79,7 @@ fn local_sources_are_managed_in_model_settings() {
     h.run_steps(4);
     assert!(h.query_all_by_role_and_label(Role::MultilineTextInput, "Question").next().is_some());
     assert!(h.query_all_by_label("Sources").next().is_none());
-    assert!(h.query_all_by_label("Local sources: notes.md").next().is_none());
+    assert!(h.query_all_by_value("Local sources: notes.md").next().is_none());
 }
 
 fn drag(h: &mut Harness<'static, PdfCraftApp>, scenario: &str) -> (String, usize) {
