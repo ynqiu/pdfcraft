@@ -58,6 +58,11 @@ fn local_sources_are_managed_in_model_settings() {
     h.run_steps(4);
     let automatic = h.get_by_role_and_label(Role::CheckBox, "Automatic search");
     assert_eq!(automatic.accesskit_node().toggled(), Some(Toggled::True));
+    // The full row also receives clicks when a narrow, inline checkmark is painted by mistake.
+    let row = automatic.rect();
+    assert!(h.output().shapes.iter().any(|entry| {
+        matches!(&entry.shape, egui::Shape::Path(mark) if mark.points.len() == 3 && mark.points.iter().all(|point| row.contains(*point) && point.x > row.center().x))
+    }));
     automatic.click();
     h.run_steps(3);
     assert!(h.state().reading_chat.conversations[&(id, Service::Local)].search_disabled);

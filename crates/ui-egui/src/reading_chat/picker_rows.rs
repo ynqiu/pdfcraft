@@ -147,7 +147,8 @@ fn row(ui: &mut Ui, label: &str, kind: Kind, wrap: TextWrapMode) -> Response {
     let mark_space = if kind != Kind::Action { mark_size + tokens.space.gap.inline } else { 0.0 };
     let text_width = (width - 2.0 * inset - mark_space).max(1.0);
     let galley = WidgetText::from(label).into_galley(ui, Some(wrap), text_width, TextStyle::Body);
-    let width = if matches!(kind, Kind::Check(_)) { width.min(galley.size().x + 2.0 * inset + mark_space) } else { width };
+    let inline_check = matches!(kind, Kind::Check(_)) && ui.layout().main_dir.is_horizontal();
+    let width = if inline_check { width.min(galley.size().x + 2.0 * inset + mark_space) } else { width };
     let height = single_line_height(ui);
     let height = if wrap == TextWrapMode::Wrap { height.max(galley.size().y + 2.0 * tokens.space.pad.control) } else { height };
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());

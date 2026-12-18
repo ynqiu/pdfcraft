@@ -247,7 +247,7 @@ impl ReadingChat {
             Service::OpenCode => self.harnesses.opencode.name(),
         };
         let label = tl!("Model service");
-        ui.weak(label);
+        ui.label(label);
         picker_rows::settings_dropdown(ui, label, service_label(self.service).to_owned(), |ui| {
             for service in [Service::Local, Service::Compatible, Service::Codex, Service::ClaudeCode, Service::OpenCode] {
                 if service != self.service && self.harnesses.get(service).is_some_and(|client| !client.available()) {
@@ -364,7 +364,7 @@ impl Models {
     fn show(&mut self, ui: &mut egui::Ui) -> bool {
         let mut picked = None;
         let label = tl!("Local model");
-        ui.weak(label);
+        ui.label(label);
         let value = if self.selected.is_empty() { tl!("No model selected") } else { &self.selected };
         picker_rows::settings_dropdown(ui, label, value.to_owned(), |ui| {
             picked = self.choices(ui, true);
