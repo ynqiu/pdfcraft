@@ -241,6 +241,38 @@ mod tests {
         posted(&h.ctx).into_iter().find(|card| card.id == id).expect("the card is shown")
     }
 
+    #[test]
+    fn repeated_plain_notice_shares_a_card_until_dismissed_or_expired() {
+        let mut h = Harness::builder().with_step_dt(1.0).build_eframe(|cc| {
+            PdfCraftApp::install_runtime(&cc.egui_ctx);
+            PdfCraftApp::for_unit_tests()
+        });
+        let message = "Copy declined";
+        h.state_mut().notify(message);
+        h.run_steps(1);
+        let original = posted(&h.ctx)[0].id;
+        h.state_mut().notify(message);
+        h.run_steps(1);
+        let cards = posted(&h.ctx);
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].id, original);
+
+        h.state().notices.remove(&h.ctx, original);
+        h.state_mut().notify(message);
+        h.run_steps(1);
+        assert_ne!(posted(&h.ctx)[0].id, original);
+        h.remove_cursor();
+        h.run_steps(toast::TIMEOUT.ceil() as usize + 3);
+        assert!(posted(&h.ctx).is_empty());
+
+        h.state().notices.post(&h.ctx, &PostedNotice::new(message).action("Retry"), &[]);
+        h.state_mut().notify(message);
+        h.run_steps(1);
+        let cards = posted(&h.ctx);
+        assert_eq!(cards.len(), 2, "a message can reappear after expiry and leaves an action card independently available");
+        assert_eq!(cards.iter().filter(|c| !c.toast.actions.is_empty()).count(), 1);
+    }
+
     /// A second `set_progress` for a key moves the same card; a Cancel click reaches only its own job; ending a job
     /// removes its card.
     #[test]

@@ -3120,7 +3120,7 @@ fn restricted_documents_show_a_notice_and_block_page_changes() {
 /// in. ⌘C, snapshots and exports are refused with a notice; the owner password lifts that.
 #[test]
 fn copying_out_of_a_document_honours_its_security() {
-    fn open(password: &'static str) -> (Harness<'static, PdfCraftApp>, Copies) {
+    fn open_unselected(password: &'static str) -> (Harness<'static, PdfCraftApp>, Copies) {
         let copies = Copies::default();
         let sink = copies.clone();
         let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
@@ -3134,6 +3134,11 @@ fn copying_out_of_a_document_honours_its_security() {
             }
         });
         support::wait_until(&mut h, "unlocked document", |app| !app.views.is_empty());
+        (h, copies)
+    }
+
+    fn open(password: &'static str) -> (Harness<'static, PdfCraftApp>, Copies) {
+        let (mut h, copies) = open_unselected(password);
         // One page at a time: Select All takes that page's text (scrolling continuously it would
         // take both pages', #2639; what is tested here is the security of copying it).
         h.state_mut().views[0].view.continuous = false;
@@ -3170,6 +3175,19 @@ fn copying_out_of_a_document_honours_its_security() {
         h.run_steps(3);
     }
     let refused = Some("The document's security settings don't allow copying text and images");
+
+    for password in ["pw", "owner"] {
+        let (mut h, copies) = open_unselected(password);
+        assert!(!copy(&mut h, &copies));
+        assert_ne!(support::shown_notice(&h).as_deref(), refused, "a Copy with no target is silent");
+    }
+    let (mut field, copies) = open("pw");
+    field.get_by_role_and_label(Role::TextInput, "Current page").focus();
+    field.run_steps(2);
+    assert!(field.ctx.text_edit_focused());
+    field.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    assert!(!copy(&mut field, &copies), "the document's selected text stays in the PDF");
+    assert_ne!(support::shown_notice(&field).as_deref(), refused, "the focused interface field owns this Copy");
 
     let (mut h, copies) = open("pw");
     assert!(!copy(&mut h, &copies), "⌘C copies nothing");
