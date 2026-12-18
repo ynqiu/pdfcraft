@@ -547,7 +547,7 @@ impl ToolFinish {
             Some(FillOutcome::Leave) => self.back_to_select = true,
             None => {}
         }
-        if self.back_to_select && matches!(cx.tool, QuickTool::Comment(_)) {
+        if self.back_to_select && matches!(self.text_tool, Some(QuickTool::Comment(_))) {
             // A text mark may still be waiting for glyphs from another page.
             session.clear_selection();
         }
