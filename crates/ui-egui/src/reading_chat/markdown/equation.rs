@@ -63,7 +63,13 @@ fn parse(tex: &str) -> Vec<MNode> {
         normalized.push_str(rest);
         normalized.as_str()
     };
-    semantic_alphabets(craft_math::math_latex::parse_latex(source))
+    let nodes = craft_math::math_latex::parse_latex(source);
+    // The importer preserves unknown commands as literal runs. Showing the original keeps their
+    // arguments and delimiters intact instead of flattening them into a different-looking equation.
+    if source.contains('\\') && math::to_linear(&nodes).as_bytes().windows(2).any(|s| s[0] == b'\\' && s[1].is_ascii_alphabetic()) {
+        return Vec::new();
+    }
+    semantic_alphabets(nodes)
 }
 
 // The reading and paint paths share the actual Unicode letter. This also lets
@@ -434,7 +440,12 @@ impl Typesetter<'_> {
             }
             MNode::EqArr { rows } => {
                 let rows = rows.iter().map(|row| self.aligned_row(row, size)).collect();
-                self.grid(rows, size, |col| if col % 2 == 0 { ColJc::Right } else { ColJc::Left }, |col| if col % 2 == 0 { 0. } else { size })
+                self.grid(
+                    rows,
+                    size,
+                    |col| if col.is_multiple_of(2) { ColJc::Right } else { ColJc::Left },
+                    |col| if col.is_multiple_of(2) { 0. } else { size },
+                )
             }
             MNode::Func { name, e } => {
                 let mut out = self.sequence(name, size);
@@ -799,6 +810,7 @@ mod tests {
     #[test]
     fn an_unfinished_streamed_group_keeps_its_source_until_complete() {
         assert!(parse(r"\frac{a}{b").is_empty());
+        assert!(parse(r"\unknowncommand{a}{b}").is_empty());
         assert!(!parse(r"\frac{a}{b}").is_empty());
         assert!(!parse(r"\{x\}").is_empty());
     }
