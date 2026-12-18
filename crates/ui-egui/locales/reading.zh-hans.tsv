@@ -254,3 +254,55 @@
 	Warm paper	暖色纸面
 	Dark paper	夜间纸面
 	Scroll up for warmer paper, down for cooler paper.	向上滚动让纸面更暖，向下滚动让纸面更冷。
+	Sources	来源
+	Automatic search	自动搜索
+	Add files…	添加文件…
+	Search a folder…	选择搜索文件夹…
+	Search the web	搜索网页
+	Remove {name}	移除 {name}
+	Local sources: {names}	本地来源：{names}
+	Source removed.	已移除来源。
+	{count} local sources selected.	已选择 {count} 个本地来源。
+	Choose up to {limit} local sources.	最多可以选择 {limit} 个本地文件或文件夹。
+	PDF and text files	PDF 和文本文件
+	Allow local file access?	允许读取本地文件吗？
+	Allow once	允许本次读取
+	Deny	拒绝
+	Choose files…	选择文件…
+	Choose a folder…	选择文件夹…
+	Choose other sources…	更改读取范围…
+	Choose the local files or folder to search. You can review the paths before allowing access.	请选择要搜索的文件或文件夹。授权前可以核对完整路径。
+	Matching text from these files or folders will be sent to {destination} for this question.	为回答本次提问，将从以下文件或文件夹中提取相关文字并发送至 {destination}。
+	Local file access was not granted for this question.	本次提问未获准读取本地文件。
+	Choose a file or folder with an absolute path.	请选择完整路径指向的文件或文件夹。
+	Choose between one and eight local files or folders.	请选择 1 至 8 个本地文件或文件夹。
+	Codex searches the first line after /web. Put private follow-up instructions on the next line.	Codex 会搜索 /web 后第一行的关键词。给模型的补充说明可以写在下一行。
+	Exa searches the first line after /web. Put private follow-up instructions on the next line.	Exa 会搜索 /web 后第一行的关键词。给模型的补充说明可以写在下一行。
+	Enter keywords for the web search.	请输入网页搜索关键词。
+	The web search query is too long. Use a shorter question.	网页搜索词过长，请缩短后重试。
+	Could not reach the web search service. Check your connection and try again.	连接网页搜索服务失败，请检查网络后重试。
+	The web search response was too large. Try a narrower query.	网页搜索结果过大，请缩小搜索范围。
+	The web search returned no usable sources. Try different keywords.	没有找到可用的网页来源，请换一组关键词。
+	The web search service could not complete the request.	网页搜索服务未能完成请求。
+	The web search service reached its rate limit. Try again later.	网页搜索服务已达到请求频率上限，请稍后重试。
+	The web search service returned an unreadable response.	无法解析网页搜索服务返回的结果。
+	The web search timed out. Try again.	网页搜索超时，请重试。
+	The model returned an invalid search plan.	无法解析模型给出的搜索方案。
+	Codex did not report a completed web search. Retry or turn off web search to answer from the supplied sources.	Codex 未确认网页搜索已完成。可重试，或关闭自动搜索后使用已有资料提问。
+	Files in the selected folders include:	所选文件夹包含以下文件：
+	No matching readable excerpts were found. Try a filename or keywords, or attach a specific file.	没有找到能匹配的文本。可以换用文件名或关键词，也可以直接添加文件。
+	No readable PDF page text was available. A scanned PDF may need OCR.	未读到可提取的 PDF 文字。扫描件可能需要先运行文字识别。
+	Select a PDF or a supported text file.	请选择 PDF 或受支持的文本文件。
+	Select a regular file or folder.	请选择普通文件或文件夹。
+	Select this file with a .pdf extension to read it as a PDF.	请使用 .pdf 扩展名，以 PDF 格式读取此文件。
+	Some local sources or pages could not be searched in full.	部分本地文件或页面未能搜索全文。
+	The PDF could not be opened.	无法打开该 PDF。
+	The PDF could not be opened. It may require a password.	无法打开该 PDF，可能需要密码。
+	The PDF exceeds the local search budget. Select a smaller PDF or fewer sources.	该 PDF 超出本次检索的处理上限，请选择较小的 PDF 或减少来源。
+	The PDF is too large for local search.	该 PDF 太大，超出本地检索的大小上限。
+	The file contains no readable text.	文件中没有可读取的文字。
+	The file could not be read.	无法读取该文件。
+	The file has no readable UTF-8 text.	该文件中没有可读取的 UTF-8 文本。
+	The source could not be opened for reading.	无法打开该来源进行读取。
+	Preparing sources…	正在准备资料…
+	Searching the web…	正在搜索网页…

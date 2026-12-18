@@ -4,7 +4,7 @@ mod opencode_default;
 mod protocol;
 use std::env;
 use std::fs::{self, File};
-use std::io::{Read, Seek};
+use std::io::{BufReader, Read, Seek};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, Weak, mpsc::Receiver};
@@ -263,7 +263,7 @@ impl Client {
 
     pub(super) fn request(&self) -> Reply<Request> {
         let executable = self.executable.clone().ok_or_else(|| self.missing_message())?;
-        Ok(Request { kind: self.kind, executable, model: self.effective_model().to_owned(), effort: None, jobs: self.jobs.clone() })
+        Ok(Request { kind: self.kind, executable, model: self.effective_model().to_owned(), effort: None, web_search: None, jobs: self.jobs.clone() })
     }
 }
 
@@ -318,15 +318,30 @@ pub(super) struct Request {
     executable: PathBuf,
     model: String,
     pub(super) effort: Option<String>,
+    pub(super) web_search: Option<String>,
     jobs: Arc<Mutex<Jobs>>,
 }
 
 impl Request {
     pub(super) fn chat(&self, messages: &[Message], images: &[&[u8]]) -> Reply<String> {
-        self.run(messages, images, IDLE_TIMEOUT, MAX_TURN_TIME)
+        let Some(terms) = self.web_search.as_deref() else {
+            return self.run(messages, images, false, IDLE_TIMEOUT, MAX_TURN_TIME);
+        };
+        let terms = terms.trim();
+        if self.kind != Kind::Codex || terms.is_empty() || terms.contains(['\r', '\n']) || terms.chars().count() > super::MAX_QUESTION_CHARS {
+            return Err(tl!("Enter keywords for the web search.").to_owned());
+        }
+        let mut conversation = messages.to_vec();
+        let question = conversation.last_mut().filter(|m| m.role == "user").ok_or_else(|| self.kind.failed())?;
+        // Only the public terms go to a fresh process with web search. Keep PDF material,
+        // selected files, private follow-ups, prior turns and images in the answer process.
+        let results = self.run(&[Message::user(terms)], &[], true, IDLE_TIMEOUT, MAX_TURN_TIME)?;
+        question.content.push_str("\n\nQuoted web search results (sources and excerpts):\n");
+        question.content.push_str(&super::limited(&results, 8000));
+        self.run(&conversation, images, false, IDLE_TIMEOUT, MAX_TURN_TIME)
     }
 
-    fn run(&self, messages: &[Message], images: &[&[u8]], idle_timeout: Duration, max_time: Duration) -> Reply<String> {
+    fn run(&self, messages: &[Message], images: &[&[u8]], web_search: bool, idle_timeout: Duration, max_time: Duration) -> Reply<String> {
         let temporary = |_| tl!("Could not prepare the temporary CLI request.").to_string();
         let large = || tl!("The question is too large for the local CLI.").to_string();
         request_images::validate(images)?;
@@ -349,7 +364,7 @@ impl Request {
         // An unnamed stdin file avoids a blocked writer if an executable exits early.
         let mut stdin = tempfile::tempfile_in(dir.path()).map_err(temporary)?;
         let mut cmd = self.command(dir.path());
-        let events = self.prepare(&mut cmd, &prompt, images, &mut stdin, &answer)?;
+        let events = self.prepare(&mut cmd, &prompt, images, &mut stdin, &answer, web_search)?;
         stdin.rewind().map_err(temporary)?;
         cmd.stdin(Stdio::from(stdin)).stderr(Stdio::null());
         let output_limit = self.kind.output_limit();
@@ -380,6 +395,9 @@ impl Request {
                 );
             }
             std::thread::sleep(Duration::from_millis(40));
+        }
+        if web_search {
+            require_web_search(events)?;
         }
         let empty = || tl!("The CLI returned no complete answer.").to_owned();
         let mut text = String::new();
@@ -449,6 +467,22 @@ impl Request {
         jobs.children.push(Arc::downgrade(&child));
         Ok(child)
     }
+}
+
+fn require_web_search(mut events: File) -> Reply<()> {
+    let unconfirmed =
+        || tl!("Codex did not report a completed web search. Retry or turn off web search to answer from the supplied sources.").to_owned();
+    events.rewind().map_err(|_| unconfirmed())?;
+    let stream = serde_json::Deserializer::from_reader(BufReader::new(events.take(EVENT_LIMIT))).into_iter::<serde_json::Value>();
+    for event in stream {
+        let event = event.map_err(|_| unconfirmed())?;
+        // codex exec --json reports a server-side web_search_call as a completed web_search
+        // item (verified with Codex CLI 0.178). A started call alone is insufficient.
+        if event["type"] == "item.completed" && event["item"]["type"] == "web_search" {
+            return Ok(());
+        }
+    }
+    Err(unconfirmed())
 }
 
 /// Owns the subprocess until its exit is observed, including early returns and window shutdown.
@@ -543,6 +577,45 @@ mod tests {
     }
 
     #[test]
+    fn codex_separates_public_search_from_private_evidence_and_rejects_unfinished_lookups() {
+        let (_dir, client) = fixture(
+            r#"
+            mode='' answer='' image=''
+            while [ "$#" -gt 0 ]; do
+              case "$1" in
+                'web_search="live"') mode=live;;
+                'web_search="disabled"') mode=disabled;;
+                --output-last-message) answer="$2"; shift;;
+                --image) image=$(cat "$2"); shift;;
+              esac
+              shift
+            done
+            prompt=$(cat)
+            if [ "$mode" = live ]; then
+              test -z "$image"
+              case "$prompt" in *PRIVATE*) exit 2;; esac
+              printf '%s\n' '{"type":"item.started","item":{"type":"web_search"}}'
+              case "$prompt" in *'completed lookup'*) printf '%s\n' '{"type":"item.completed","item":{"type":"web_search"}}';; esac
+              printf '%s' 'public result' > "$answer"
+            else
+              test "$mode" = disabled
+              test "$image" = PRIVATE_IMAGE
+              case "$prompt" in *PRIVATE_HISTORY*PRIVATE_FILE*) ;; *) exit 3;; esac
+              case "$prompt" in *'public result'*) echo 'combined reply';; *) echo 'local reply';; esac > "$answer"
+            fi
+        "#,
+        );
+        let mut request = client.request().unwrap();
+        let messages = [Message::assistant("PRIVATE_HISTORY"), Message::user("PRIVATE_FILE excerpt")];
+        let images: &[&[u8]] = &[b"PRIVATE_IMAGE"];
+        assert_eq!(request.chat(&messages, images).unwrap().trim(), "local reply");
+        request.web_search = Some("lookup without a result".into());
+        assert!(request.chat(&messages, images).is_err());
+        request.web_search = Some("completed lookup".into());
+        assert_eq!(request.chat(&messages, images).unwrap().trim(), "combined reply");
+    }
+
+    #[test]
     fn claude_reads_both_images_from_stdin_and_only_returns_the_completed_markdown() {
         let program = r#"
             input=$(cat)
@@ -615,7 +688,7 @@ mod tests {
         let answer = temp.path().join("response");
         let mut cmd = request.command(temp.path());
         let mut stdin = tempfile::tempfile().unwrap();
-        let events = request.prepare(&mut cmd, b"[]", &[], &mut stdin, &answer).unwrap();
+        let events = request.prepare(&mut cmd, b"[]", &[], &mut stdin, &answer, false).unwrap();
 
         // Use the actual CLI output destination, with a logical clock so process startup and
         // host scheduling cannot consume the small artificial idle budget in this regression.
@@ -646,7 +719,7 @@ mod tests {
         );
         let request = client.request().unwrap();
         let messages = [Message::user("test")];
-        let stalled = request.run(&messages, &[], Duration::from_millis(300), Duration::from_secs(5)).unwrap_err();
+        let stalled = request.run(&messages, &[], false, Duration::from_millis(300), Duration::from_secs(5)).unwrap_err();
         assert_eq!(
             stalled,
             crate::i18n::fmt(
@@ -654,7 +727,7 @@ mod tests {
                 &[("cli", Kind::Codex.name())]
             )
         );
-        let expired = request.run(&messages, &[], IDLE_TIMEOUT, Duration::ZERO).unwrap_err();
+        let expired = request.run(&messages, &[], false, IDLE_TIMEOUT, Duration::ZERO).unwrap_err();
         assert_eq!(expired, tl!("The CLI reached the time limit for one request. You can retry with a lower reasoning effort or a page selection."));
         assert!(client.jobs.lock().unwrap().children.iter().all(|entry| entry.upgrade().is_none()));
         let executable = request.executable.clone();

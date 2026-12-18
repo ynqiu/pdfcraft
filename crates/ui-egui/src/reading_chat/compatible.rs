@@ -350,7 +350,7 @@ pub(super) fn list_models(base_url: &str, api_key: &str) -> Result<Catalog, Stri
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     use std::thread;
@@ -367,7 +367,7 @@ mod tests {
         (base, task)
     }
 
-    fn exchange(listener: &TcpListener, status: u16, extra_headers: &str, response: Value) -> (String, Value) {
+    pub(in crate::reading_chat) fn exchange(listener: &TcpListener, status: u16, extra_headers: &str, response: Value) -> (String, Value) {
         let response = response.to_string();
         let (mut stream, _) = listener.accept().unwrap();
         let mut reader = BufReader::new(&stream);

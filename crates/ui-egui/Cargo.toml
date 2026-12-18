@@ -58,6 +58,8 @@ skrifa = "0.44"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tempfile = "3.27"
+# Read local chat sources beneath the directories selected by the reader.
+cap-primitives = "4.0.3"
 craft-markdown.workspace = true
 craft-math.workspace = true
 craft-flow.workspace = true

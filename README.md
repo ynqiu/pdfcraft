@@ -14,6 +14,10 @@ With a PDF open, hover over the sun or moon in the title bar and scroll up for w
 
 Select **Concise** beside **Full document** for a short answer with the essential evidence. The assistant remembers this choice across documents and models.
 
+**Automatic search** is on by default in the question box’s **Sources** menu. Ask a question naturally, such as “Check when this standard was last updated” or “Compare this paper with the notes in my local files.” The selected model decides whether the question needs additional sources. For a web search, Codex CLI uses its own live search. Other models use public search terms to retrieve sources from Exa.
+
+To choose local material yourself, open **Sources → Add files…** or **Search a folder…**. Each local lookup opens a permission dialog showing the exact paths and the model service that will receive matching excerpts. Choose **Allow once** to proceed. The reader can search PDF text layers and common UTF-8 text, Markdown, code and tabular files. When you select a folder it searches filenames and contents. You can also include an absolute path in a question. Put paths containing spaces in quotes.
+
 Replies can include inline and display equations. The reader typesets supported LaTeX when it opens a saved conversation, too. Use **Copy answer** to copy the original Markdown and LaTeX.
 
 To ask about a screenshot, copy it and press **⌘V** in the question box. Attach up to four screenshots per message and click **×** on a preview to remove it. You can send images on their own for an explanation or add a question alongside them. Choose a model that supports images.
@@ -26,6 +30,7 @@ Type `/` in the question box to see the reading commands.
 | `/explain` | Explains a term or passage in context. |
 | `/review` | Gives you and your coauthors an English pre-submission review covering strengths, weaknesses, and priority revisions. |
 | `/search quantum circuit synthesis` | Searches Crossref for the words after the command and returns up to five papers with titles, authors, years, and DOI links. You can discuss the results in the same chat. |
+| `/web RFC 9110` | Searches the web for the terms on the first line. Add a question on the next line with **Shift+Return** to keep those instructions out of the public search query. |
 
 ### Choose a model
 

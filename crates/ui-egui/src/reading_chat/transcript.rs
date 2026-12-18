@@ -181,7 +181,7 @@ impl Conversation {
             return None;
         }
         let mut jump = None;
-        let waiting_for_model = self.waiting_for_model.load(std::sync::atomic::Ordering::Relaxed);
+        let progress = *self.progress.lock().unwrap_or_else(|e| e.into_inner());
         egui::ScrollArea::vertical()
             .id_salt("reading-chat-history")
             .max_height(height)
@@ -226,7 +226,7 @@ impl Conversation {
                             }
                         }
                         let cache = measured.get_or_insert_with(MeasuredRow::default);
-                        let row = ui.push_id(i, |ui| exchange(ui, turn, generation, &mut cache.blocks, clipped, waiting_for_model));
+                        let row = ui.push_id(i, |ui| exchange(ui, turn, generation, &mut cache.blocks, clipped, progress));
                         if let Some(source) = row.inner {
                             jump = Some(source);
                         }
@@ -255,7 +255,7 @@ fn exchange(
     generation: u64,
     blocks: &mut super::markdown::Measurements,
     visible: Option<HistoryViewport<'_>>,
-    waiting_for_model: bool,
+    progress: super::RequestStep,
 ) -> Option<Source> {
     // The question is shorter and set in from the reply column. The answer uses the full measure.
     let max_width = ui.available_width() * 0.89;
@@ -289,12 +289,14 @@ fn exchange(
         None => {
             let status = if search {
                 tl!("Searching Crossref…")
-            } else if waiting_for_model {
-                tl!("Waiting for the model…")
-            } else if turn.source.document {
-                tl!("Reading the document…")
             } else {
-                tl!("Reading the page…")
+                match progress {
+                    super::RequestStep::Answering => tl!("Waiting for the model…"),
+                    super::RequestStep::WebSearch => tl!("Searching the web…"),
+                    super::RequestStep::PreparingSources => tl!("Preparing sources…"),
+                    super::RequestStep::Reading if turn.source.document => tl!("Reading the document…"),
+                    super::RequestStep::Reading => tl!("Reading the page…"),
+                }
             };
             ui.label(RichText::new(status).color(ui.visuals().weak_text_color()));
         }

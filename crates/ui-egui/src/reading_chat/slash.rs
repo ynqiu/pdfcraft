@@ -14,10 +14,11 @@ pub(super) enum Command {
     Explain,
     Review,
     Search,
+    Web,
 }
 
 impl Command {
-    const ALL: [Self; 4] = [Self::Summarize, Self::Explain, Self::Review, Self::Search];
+    const ALL: [Self; 5] = [Self::Summarize, Self::Explain, Self::Review, Self::Search, Self::Web];
 
     fn names(self) -> &'static [&'static str] {
         match self {
@@ -25,6 +26,7 @@ impl Command {
             Self::Explain => &["/explain"],
             Self::Review => &["/review", "/审稿"],
             Self::Search => &["/search", "/搜论文"],
+            Self::Web => &["/web", "/联网"],
         }
     }
 
@@ -40,6 +42,7 @@ impl Command {
             (Self::Review, Scope::Selection) => tl!("Pre-submission review of selection in English"),
             (Self::Review, Scope::Page) => tl!("Pre-submission review of this page in English"),
             (Self::Search, _) => tl!("Search papers on Crossref"),
+            (Self::Web, _) => tl!("Search the web"),
         }
     }
 }
@@ -58,6 +61,12 @@ pub(super) fn is_command(draft: &str) -> bool {
 /// Only an explicit search sends its arguments to the literature index.
 pub(super) fn search_query(draft: &str) -> Option<&str> {
     parse(draft).and_then(|(cmd, query)| (cmd == Command::Search).then_some(query))
+}
+
+/// The first line is public search text. Additional lines are for the model.
+pub(super) fn web_query(draft: &str) -> Option<&str> {
+    let line = draft.trim_start().lines().next()?;
+    parse(line).and_then(|(cmd, terms)| (cmd == Command::Web).then_some(terms))
 }
 
 /// Offer completions only while the command name itself is being typed.
@@ -105,6 +114,7 @@ pub(super) fn history_prompt(draft: &str, scope: Scope) -> Cow<'_, str> {
             "Give the authors pre-submission feedback in English using only the supplied evidence from the current page. Identify the design worth keeping. For the main gap, quote a defensible revision and name the evidence still needed."
         }
         (Command::Search, _, _) => return Cow::Borrowed(draft),
+        (Command::Web, _, _) => return Cow::Borrowed(rest),
     };
     if rest.is_empty() {
         Cow::Borrowed(instruction)
@@ -171,5 +181,14 @@ mod tests {
         assert_eq!(search_query("/搜论文"), Some(""));
         assert_eq!(search_query("explain /search"), None);
         assert_eq!(search_query("/searching"), None);
+    }
+
+    #[test]
+    fn web_search_sends_only_the_explicit_first_line_to_search() {
+        assert_eq!(web_query("/联网　cloud formation\nCompare with my local notes."), Some("cloud formation"));
+        assert_eq!(web_query("/web\nPrivate notes"), Some(""));
+        for ordinary in ["/website example", "look up /web test", "/search physics"] {
+            assert_eq!(web_query(ordinary), None);
+        }
     }
 }

@@ -153,6 +153,8 @@ impl PdfCraftApp {
     /// gone, then opens the prompts that are pending. An answer is taken once, so a second pass in a frame
     /// applies nothing twice.
     pub(crate) fn prompts_pass(&mut self, ctx: &egui::Context) {
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::reading_chat::local_consent::poll(self, ctx);
         if let Some((dialog, doc)) = self.prompts.full_screen {
             if let Some(allow) = proceeded(self.dialogs.take_by_id::<StandardPrompt>(dialog)) {
                 self.prompts.full_screen = None;
