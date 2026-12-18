@@ -14,9 +14,9 @@ With a PDF open, hover over the sun or moon in the title bar and scroll up for w
 
 Select **Concise** beside **Full document** for a short answer with the essential evidence. The assistant remembers this choice across documents and models.
 
-**Automatic search** is on by default in the question box’s **Sources** menu. Ask a question naturally, such as “Check when this standard was last updated” or “Compare this paper with the notes in my local files.” The selected model decides whether the question needs additional sources. For a web search, Codex CLI uses its own live search. Other models use public search terms to retrieve sources from Exa.
+**Automatic search** is on by default under **Model settings → Sources**. Ask a question naturally, such as “Check when this standard was last updated” or “Compare this paper with the notes in my local files.” The selected model decides whether the question needs additional sources. For a web search, Codex CLI uses its own live search. Other models use public search terms to retrieve sources from Exa.
 
-To choose local material yourself, open **Sources → Add files…** or **Search a folder…**. Each local lookup opens a permission dialog showing the exact paths and the model service that will receive matching excerpts. Choose **Allow once** to proceed. The reader can search PDF text layers and common UTF-8 text, Markdown, code and tabular files. When you select a folder it searches filenames and contents. You can also include an absolute path in a question. Put paths containing spaces in quotes.
+To choose local material yourself, open **Model settings → Sources** and choose **Add files…** or **Choose a search folder…**. Each local lookup opens a permission dialog showing the exact paths and the model service that will receive matching excerpts. Choose **Allow once** to proceed. The reader can search PDF text layers and common UTF-8 text, Markdown, code and tabular files. When you select a folder it searches filenames and contents. You can also include an absolute path in a question. Put paths containing spaces in quotes.
 
 Replies can include inline and display equations. The reader typesets supported LaTeX when it opens a saved conversation, too. Use **Copy answer** to copy the original Markdown and LaTeX.
 

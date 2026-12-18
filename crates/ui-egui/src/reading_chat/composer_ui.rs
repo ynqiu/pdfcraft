@@ -5,8 +5,6 @@ use egui::{Align, Button, Frame, Label, Layout, Margin, RichText, Stroke, Ui, ve
 
 use super::{Conversation, DocId, Service, Source, question_field, slash, sources};
 
-type ComposerResponse = (bool, egui::Response, Option<sources::Action>);
-
 pub(super) struct Composer<'a> {
     pub doc: DocId,
     pub service: Service,
@@ -22,11 +20,11 @@ pub(super) struct Composer<'a> {
 }
 
 impl Composer<'_> {
-    pub(super) fn show(&self, ui: &mut Ui, chat: &mut Conversation, focus: &mut bool, concise: &mut bool, model: &str) -> ComposerResponse {
+    pub(super) fn show(&self, ui: &mut Ui, chat: &mut Conversation, focus: &mut bool, concise: &mut bool, model: &str) -> (bool, egui::Response) {
         ui.vertical(|ui| Frame::new().inner_margin(Margin::symmetric(10, 7)).show(ui, |ui| self.body(ui, chat, focus, concise, model)).inner).inner
     }
 
-    fn body(&self, ui: &mut Ui, chat: &mut Conversation, focus: &mut bool, concise: &mut bool, model: &str) -> ComposerResponse {
+    fn body(&self, ui: &mut Ui, chat: &mut Conversation, focus: &mut bool, concise: &mut bool, model: &str) -> (bool, egui::Response) {
         ui.set_width(ui.available_width());
         let env = Env::of(ui);
         let colors = &env.tokens.color;
@@ -115,7 +113,6 @@ impl Composer<'_> {
             editor.weak(tl!("Preparing screenshot…"));
         }
         let edit = question_field(editor, &mut chat.draft, self.doc, self.service, self.epoch, focus, completed.is_some());
-        let mut action = None;
         let submit = editor
             .horizontal_wrapped(|ui| {
                 let search = slash::search_query(&chat.draft);
@@ -141,7 +138,6 @@ impl Composer<'_> {
                         super::picker_rows::checkbox(ui, concise, label)
                             .on_hover_text(tl!("Lead with the answer and include only essential supporting detail."));
                     });
-                    action = sources::menu(ui, self.paths, &mut chat.search_disabled);
                     // Reserve a readable model label beside Send, including at larger chat text sizes.
                     let action_width = SEND_SIZE + super::model_picker::minimum_trigger_width(ui) + ui.spacing().item_spacing.x;
                     if ui.available_size_before_wrap().x < action_width {
@@ -187,7 +183,7 @@ impl Composer<'_> {
             let caption = crate::i18n::fmt(tl!("Send to {host}"), &[("host", host)]);
             ui.add(Label::new(RichText::new(&caption).size(11.5 * scale).color(muted)).truncate()).on_hover_text(caption);
         }
-        (submit.0, submit.1, action)
+        submit
     }
 
     fn attachment(&self, ui: &mut Ui, chat: &mut Conversation, scale: f32) {

@@ -262,7 +262,13 @@ mod tests {
             ..Default::default()
         }));
         let data = Rc::clone(&chat);
-        let mut ui = Fixture::new(move |ui| data.borrow_mut().connection_ui(ui));
+        let mut ui = Fixture::new(move |ui| {
+            let mut reading = data.borrow_mut();
+            reading.connection_header(ui);
+            if reading.settings_open {
+                reading.connection_ui(ui);
+            }
+        });
         ui.settle();
         let key = ui.by_label("API key (optional)").unwrap();
         assert_eq!(ui.tree().value_of(key.node), None);

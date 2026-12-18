@@ -34,6 +34,54 @@ fn reader() -> Harness<'static, PdfCraftApp> {
     })
 }
 
+#[test]
+fn local_sources_are_managed_in_model_settings() {
+    use egui::accesskit::{Role, Toggled};
+    use egui_kittest::kittest::NodeT as _;
+
+    let mut h = reader();
+    h.set_size(egui::vec2(1400., 1200.));
+    let ctx = h.ctx.clone();
+    let app = h.state_mut();
+    app.set_option(&ctx, "language", "en").unwrap();
+    let (_, id) = app.active_ids().unwrap();
+    app.reading_chat.local_sources.insert(id, vec![std::env::temp_dir().join("notes.md")]);
+    app.set_right(Some(RightPanel::ReadingChat));
+    h.run_steps(12);
+
+    assert!(h.query_all_by_label("Sources").next().is_none());
+    assert!(h.query_all_by_label("Local sources: notes.md").next().is_some());
+    h.get_by_label("Model settings").click();
+    h.run_steps(4);
+    assert!(h.query_all_by_role_and_label(Role::MultilineTextInput, "Question").next().is_none());
+    h.get_by_label("Sources").click();
+    h.run_steps(4);
+    let automatic = h.get_by_role_and_label(Role::CheckBox, "Automatic search");
+    assert_eq!(automatic.accesskit_node().toggled(), Some(Toggled::True));
+    automatic.click();
+    h.run_steps(3);
+    assert!(h.state().reading_chat.conversations[&(id, Service::Local)].search_disabled);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+
+    // Files belong to the PDF. The search preference belongs to this provider's conversation.
+    h.get_by_role_and_label(Role::Button, "Model service").click();
+    h.run_steps(3);
+    h.get_by_label("OpenAI-compatible").click();
+    h.run_steps(4);
+    h.get_by_label("Sources").click();
+    h.run_steps(4);
+    assert_eq!(h.get_by_role_and_label(Role::CheckBox, "Automatic search").accesskit_node().toggled(), Some(Toggled::True));
+    h.get_by_label("Remove source notes.md").click();
+    h.run_steps(4);
+    assert!(h.state().reading_chat.local_sources[&id].is_empty());
+    h.get_by_role_and_label(Role::Button, "Done").click();
+    h.run_steps(4);
+    assert!(h.query_all_by_role_and_label(Role::MultilineTextInput, "Question").next().is_some());
+    assert!(h.query_all_by_label("Sources").next().is_none());
+    assert!(h.query_all_by_label("Local sources: notes.md").next().is_none());
+}
+
 fn drag(h: &mut Harness<'static, PdfCraftApp>, scenario: &str) -> (String, usize) {
     h.state_mut().views[0].clear_selection();
     h.run_steps(30); // Settle dock geometry and separate the successive presses from a double-click.

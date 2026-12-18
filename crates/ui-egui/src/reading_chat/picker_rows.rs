@@ -92,8 +92,19 @@ pub(super) fn catalog(ui: &mut Ui, salt: &'static str, names: &[impl AsRef<str>]
 /// A menu whose contents can grow after an asynchronous model lookup finishes.
 pub(super) fn settings_dropdown(ui: &mut Ui, label: &str, text: String, options: impl FnOnce(&mut Ui)) -> Response {
     let width = ui.available_width();
-    let button = egui::Button::new(text.as_str()).right_text("⌄").truncate();
-    let response = ui.add_sized([width, ui.spacing().interact_size.y], button).accessible_name(label);
+    let tokens = &Env::of(ui).tokens;
+    let button = egui::Button::new(text.as_str())
+        .right_text("⌄")
+        .corner_radius(tokens.shape.radius.control)
+        .stroke(Stroke::new(1.0, rgba_color(tokens.color.line.border)))
+        .truncate();
+    let response = ui
+        .scope(|ui| {
+            ui.visuals_mut().widgets.inactive.weak_bg_fill = rgba_color(tokens.color.surface.raised);
+            ui.add_sized([width, single_line_height(ui)], button)
+        })
+        .inner
+        .accessible_name(label);
     let open = egui::Popup::menu(&response)
         .width(width)
         .accessible_name(label)

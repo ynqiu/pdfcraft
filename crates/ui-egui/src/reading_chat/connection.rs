@@ -124,7 +124,13 @@ mod tests {
         let models = Models { selected: names[0].clone(), names, asked: true, ..Default::default() };
         let chat = Rc::new(RefCell::new(ReadingChat { models, ..Default::default() }));
         let data = Rc::clone(&chat);
-        let mut ui = Fixture::new(move |ui| data.borrow_mut().connection_ui(ui));
+        let mut ui = Fixture::new(move |ui| {
+            let mut reading = data.borrow_mut();
+            reading.connection_header(ui);
+            if reading.settings_open {
+                reading.connection_ui(ui);
+            }
+        });
         ui.settle();
         assert!(ui.by_label("Local model").is_none());
         ui.click(&ui.by_label("Model settings").unwrap());

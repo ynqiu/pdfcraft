@@ -176,7 +176,7 @@ impl ReadingChat {
         }
     }
 
-    fn connection_ui(&mut self, ui: &mut egui::Ui) {
+    fn connection_header(&mut self, ui: &mut egui::Ui) {
         if self.service == Service::Local && !ui.is_sizing_pass() {
             self.models.update(ui.ctx());
         }
@@ -194,7 +194,16 @@ impl ReadingChat {
         let action = if self.settings_open { tl!("Done") } else { tl!("Model settings") };
         let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
         ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button(action).clicked() {
+            let button = if self.settings_open {
+                use craft::ui::{runtime::env::Env, style::rgba_color};
+                let tokens = &Env::of(ui).tokens;
+                egui::Button::new(egui::RichText::new(action).color(rgba_color(tokens.color.surface.raised)))
+                    .fill(rgba_color(tokens.color.text.normal))
+                    .corner_radius(tokens.shape.radius.control)
+            } else {
+                egui::Button::new(action).frame_when_inactive(false)
+            };
+            if ui.add(button).clicked() {
                 self.settings_open = !self.settings_open;
                 if !self.settings_open {
                     self.focus_requested = true;
@@ -202,10 +211,10 @@ impl ReadingChat {
             }
             let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
             ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                if model.is_empty() {
+                if self.settings_open {
+                    ui.heading(tl!("Model settings"));
+                } else if model.is_empty() {
                     ui.add(egui::Label::new(tl!("No model selected")).truncate());
-                } else if self.settings_open {
-                    ui.add(egui::Label::new(model).truncate());
                 } else {
                     // Keep the name on the same leading edge as the fields when settings open.
                     ui.spacing_mut().button_padding.x = 0.0;
@@ -227,28 +236,28 @@ impl ReadingChat {
         {
             ui.add(egui::Label::new(client.missing_message()).wrap());
         }
-        if !self.settings_open {
-            return;
-        }
-        picker_rows::tab_frame(ui).show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 1.0;
-                for service in [Service::Local, Service::Compatible, Service::Codex, Service::ClaudeCode, Service::OpenCode] {
-                    let label = match service {
-                        Service::Local => tl!("Local Ollama"),
-                        Service::Compatible => tl!("OpenAI-compatible"),
-                        _ => {
-                            let Some(client) = self.harnesses.get(service).filter(|client| client.available() || self.service == service) else {
-                                continue;
-                            };
-                            client.name()
-                        }
-                    };
-                    if picker_rows::tab(ui, label, self.service == service, None).clicked() {
-                        self.service = service;
-                    }
+    }
+
+    fn connection_ui(&mut self, ui: &mut egui::Ui) {
+        let service_label = |service| match service {
+            Service::Local => tl!("Local Ollama"),
+            Service::Compatible => tl!("OpenAI-compatible"),
+            Service::Codex => self.harnesses.codex.name(),
+            Service::ClaudeCode => self.harnesses.claude.name(),
+            Service::OpenCode => self.harnesses.opencode.name(),
+        };
+        let label = tl!("Model service");
+        ui.weak(label);
+        picker_rows::settings_dropdown(ui, label, service_label(self.service).to_owned(), |ui| {
+            for service in [Service::Local, Service::Compatible, Service::Codex, Service::ClaudeCode, Service::OpenCode] {
+                if service != self.service && self.harnesses.get(service).is_some_and(|client| !client.available()) {
+                    continue;
                 }
-            });
+                if picker_rows::model(ui, service_label(service), self.service == service).clicked() {
+                    self.service = service;
+                    ui.close();
+                }
+            }
         });
         let picked = match self.service {
             Service::Local => self.models.show(ui),
@@ -355,20 +364,22 @@ impl Models {
     fn show(&mut self, ui: &mut egui::Ui) -> bool {
         let mut picked = None;
         let label = tl!("Local model");
-        ui.label(label);
-        ui.vertical(|ui| {
-            if !self.names.is_empty() {
-                picker_rows::settings_dropdown(ui, label, self.selected.clone(), |ui| {
-                    picked = self.choices(ui, true);
-                    if picked.is_some() {
-                        ui.close();
-                    }
-                });
+        ui.weak(label);
+        let value = if self.selected.is_empty() { tl!("No model selected") } else { &self.selected };
+        picker_rows::settings_dropdown(ui, label, value.to_owned(), |ui| {
+            picked = self.choices(ui, true);
+            if picked.is_some() {
+                ui.close();
             }
             if self.reply.is_some() {
                 ui.spinner();
-            } else if ui.small_button(tl!("Refresh models")).clicked() {
-                self.refresh(ui.ctx());
+            } else {
+                if !self.names.is_empty() {
+                    ui.separator();
+                }
+                if picker_rows::action(ui, tl!("Refresh models")).clicked() {
+                    self.refresh(ui.ctx());
+                }
             }
         });
         if let Some(error) = &self.error {
@@ -655,29 +666,63 @@ fn show_body(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         app.reading_chat.prepare_archive(doc, ui.ctx());
     }
     let generation = doc.edit_generation();
+    app.reading_chat.connection_header(ui);
     let viewport = ui.available_rect_before_wrap().intersect(ui.clip_rect());
+    let height = if app.reading_chat.settings_open { viewport.height() } else { viewport.height() * 0.52 };
+    let mut source_action = None;
     egui::ScrollArea::vertical()
         .id_salt("reading-chat-settings")
-        .max_height((viewport.height() * 0.52).max(0.0))
+        .max_height(height.max(0.0))
         .min_scrolled_height(0.0)
         .auto_shrink([false, true])
         .show(ui, |ui| {
-            app.reading_chat.connection_ui(ui);
-            if let Some(path) = doc.path.as_deref().map(std::path::Path::new) {
-                if app.reading_chat.settings_open
-                    && let Some(open) = app.reading_chat.archives.get_mut(&id)
-                {
-                    open.folder_link(ui);
-                }
-                app.reading_chat.zotero.show(ui, id, path);
+            let reading = &mut app.reading_chat;
+            let path = doc.path.as_deref().map(std::path::Path::new);
+            if reading.settings_open {
+                use craft::ui::{runtime::env::Env, style::rgba_color};
+                let tokens = &Env::of(ui).tokens;
+                egui::Frame::new()
+                    .fill(rgba_color(tokens.color.surface.raised))
+                    .stroke(egui::Stroke::new(1.0, rgba_color(tokens.color.line.border)))
+                    .corner_radius(tokens.shape.radius.control)
+                    .inner_margin(egui::Margin::same(tokens.space.pad.regular as i8))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.spacing_mut().item_spacing.y = tokens.space.gap.stack;
+                        reading.connection_ui(ui);
+                        if !reading.settings_open {
+                            return;
+                        }
+                        ui.add_space(tokens.space.gap.inline);
+                        ui.separator();
+                        let paths = reading.local_sources.get(&id).map(Vec::as_slice).unwrap_or_default();
+                        let chat = reading.conversations.entry((id, reading.service)).or_default();
+                        source_action = sources::menu(ui, paths, &mut chat.search_disabled);
+                        if let Some(path) = path {
+                            egui::CollapsingHeader::new(tl!("Conversation history and sync")).id_salt(("reading-sync", id.0)).show(ui, |ui| {
+                                if let Some(open) = reading.archives.get_mut(&id) {
+                                    open.folder_link(ui);
+                                }
+                                reading.zotero.show(ui, id, path);
+                            });
+                        }
+                    });
+            } else if let Some(path) = path {
+                reading.zotero.show(ui, id, path);
             }
         });
-    ui.separator();
+    if let Some(action) = source_action {
+        sources::apply(app, ui.ctx(), id, action);
+    }
     let chat = app.reading_chat.conversations.entry((id, app.reading_chat.service)).or_default();
     if !ui.is_sizing_pass() {
         chat.set_cli_provider(app.reading_chat.harnesses.get(app.reading_chat.service).and_then(harness::Client::provider_id));
         chat.update(ui.ctx());
     }
+    if app.reading_chat.settings_open {
+        return;
+    }
+    ui.separator();
     if let Some(error) = &chat.error {
         ui.add(egui::Label::new(error).wrap());
     }
@@ -712,6 +757,9 @@ fn show_body(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
 
 /// Input and Send live in the dock footer, independent of setting, reply and validation text heights.
 pub(crate) fn composer(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+    if app.reading_chat.settings_open {
+        return;
+    }
     app.reading_chat.text_zoom.footer(ui);
     text_zoom::scope(ui, |ui| dock_content(ui, |ui| show_composer(app, ui)));
 }
@@ -777,10 +825,8 @@ fn show_composer(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         paths: app.reading_chat.local_sources.get(&id).map(Vec::as_slice).unwrap_or_default(),
     };
     let panel_width = ui.available_width();
-    let (send, model_button, action) = editor.show(ui, chat, &mut app.reading_chat.focus_requested, &mut app.concise_reading_replies, &model_label);
-    if let Some(action) = action {
-        sources::apply(app, ui.ctx(), id, action);
-    } else if send {
+    let (send, model_button) = editor.show(ui, chat, &mut app.reading_chat.focus_requested, &mut app.concise_reading_replies, &model_label);
+    if send {
         let selection = selection.filter(|_| chat.page_only);
         let passage_start = selection.and_then(|_| {
             let quads = view.selection_quads_on(&doc.info, page)?;

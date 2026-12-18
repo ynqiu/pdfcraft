@@ -1,4 +1,4 @@
-//! Sources explicitly chosen in the composer, scoped to the open PDF.
+//! Sources managed in model settings, scoped to the open PDF.
 use std::path::{Path, PathBuf};
 
 use craft::host::{PickRequest, Picked};
@@ -19,7 +19,9 @@ pub(super) fn name(path: &Path) -> String {
 
 pub(super) fn menu(ui: &mut egui::Ui, paths: &[PathBuf], disabled: &mut bool) -> Option<Action> {
     let mut action = None;
-    ui.menu_button(tl!("Sources"), |ui| {
+    let label = tl!("Sources");
+    let summary = if *disabled { tl!("Manual search") } else { tl!("Automatic search") };
+    super::picker_rows::settings_dropdown(ui, label, format!("{label} · {summary}"), |ui| {
         let mut automatic = !*disabled;
         if super::picker_rows::checkbox(ui, &mut automatic, tl!("Automatic search")).changed() {
             *disabled = !automatic;
@@ -58,6 +60,10 @@ pub(super) fn apply(app: &mut PdfCraftApp, ctx: &egui::Context, id: DocId, actio
         }
         Action::Folder => PickRequest::folder("reading.sources.folder").title(tl!("Choose a search folder…")),
         Action::Web => {
+            if reading.settings_open && !reading.save_model_settings(ctx) {
+                return;
+            }
+            reading.settings_open = false;
             let draft = &mut reading.conversations.entry((id, reading.service)).or_default().draft;
             if super::slash::web_query(draft).is_none() {
                 draft.insert_str(0, "/web ");
