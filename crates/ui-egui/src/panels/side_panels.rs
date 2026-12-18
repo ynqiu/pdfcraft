@@ -1642,10 +1642,17 @@ mod tests {
         // Apply the click and paint its feedback on the next frame. The harness clock
         // advances a quarter second per frame, so four frames already pass the feedback.
         h.run_steps(2);
-        let view = &h.state().views[0];
-        let wide = view.page_screen_rect(0).unwrap().width();
-        let gutters = view.viewport_rect().width() - wide;
-        assert_eq!(view.fit(), Fit::Width);
+        let fitted_width = |h: &Harness<'_, PdfCraftApp>| {
+            let view = &h.state().views[0];
+            let paper = view.page_screen_rect(0).unwrap();
+            let viewport = view.viewport_rect();
+            let pixel = 1.0 / h.ctx.pixels_per_point();
+            assert_eq!(view.fit(), Fit::Width);
+            assert!((paper.left() - viewport.left()).abs() <= pixel, "{paper:?} in {viewport:?}");
+            assert!((paper.right() - viewport.right()).abs() <= pixel, "{paper:?} in {viewport:?}");
+            paper.width()
+        };
+        let wide = fitted_width(&h);
         assert_eq!(h.get_by_role_and_label(Role::Button, "Fit to width").accesskit_node().is_selected(), Some(true));
         assert_ne!(fit_glyph(&h), idle, "the action briefly uses the heavier glyph");
         h.input_mut().time = Some(h.ctx.input(|i| i.time) + 2.0);
@@ -1653,13 +1660,15 @@ mod tests {
         assert_eq!(fit_glyph(&h), idle, "the neutral glyph returns automatically");
         assert_eq!(h.state().views[0].fit(), Fit::Width, "the feedback expires while the page stays fitted");
 
+        h.state_mut().set_left_open(true);
+        h.run_steps(6);
+        assert!(fitted_width(&h) < wide);
+        h.state_mut().set_left_open(false);
         h.set_size(egui::vec2(crate::MIN_WINDOW_SIZE[0], 800.0));
         h.run_steps(6);
         assert_beside_zoom(&h);
-        let view = &h.state().views[0];
-        let narrow = view.page_screen_rect(0).unwrap().width();
-        assert!(narrow < wide && narrow <= view.viewport_rect().width());
-        assert!((view.viewport_rect().width() - narrow - gutters).abs() <= 1.0, "resizing should preserve the side margins");
+        let narrow = fitted_width(&h);
+        assert!(narrow < wide && narrow <= h.state().views[0].viewport_rect().width());
 
         h.get_by_role_and_label(Role::SpinButton, "Zoom").click();
         h.run_steps(2);

@@ -233,6 +233,45 @@ fn horizontal_bar(fixture: &Fixture) -> Option<egui::Rect> {
 }
 
 #[trial]
+fn fit_width_and_manual_pan_use_the_same_paper_edges() {
+    for display in [PageDisplay::Single, PageDisplay::TwoUp] {
+        for gaps in [true, false] {
+            let pages = UnequalPages(DemoPages::new(2));
+            let state = Rc::new(RefCell::new(state_with(|s| {
+                s.fit = Fit::Width;
+                s.display = display;
+                s.cover = false;
+                s.continuous = true;
+                s.page_gaps = gaps;
+            })));
+            let widths = Rc::new(Cell::new((0.0, 0.0)));
+            let (model, measured) = (Rc::clone(&state), Rc::clone(&widths));
+            let mut fixture = Fixture::new(move |ui| {
+                let mut state = model.borrow_mut();
+                let viewport = ui.available_rect_before_wrap().width();
+                let shown = PageView::new("Pages", &pages, &mut state, PAPER).limit_horizontal_pan_to_pages().show(ui, |_, _| {});
+                let paper = match display {
+                    PageDisplay::TwoUp => shown.layout.rects[0].union(shown.layout.rects[1]),
+                    _ => shown.layout.rects[0],
+                };
+                measured.set((paper.width(), f64::from(viewport)));
+            });
+            fixture.room(vec2(907.0, 601.0)).idle(4);
+            let (paper, viewport) = widths.get();
+            assert!((viewport - paper).abs() < 1.0, "{display:?}, gaps={gaps}: {paper} of {viewport}");
+            assert!(horizontal_bar(&fixture).is_none());
+            {
+                let mut state = state.borrow_mut();
+                state.fit = Fit::None;
+                state.zoom *= 1.02;
+            }
+            fixture.idle(4);
+            assert!(horizontal_bar(&fixture).is_some(), "further enlargement exceeds the viewport");
+        }
+    }
+}
+
+#[trial]
 fn a_horizontal_thumb_held_while_the_pages_come_to_fit_keeps_its_bar_until_the_release() {
     let (mut fixture, state, _) = layout_rig(
         3,

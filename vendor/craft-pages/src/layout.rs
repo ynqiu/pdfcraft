@@ -342,6 +342,40 @@ pub fn fit_scale(sizes: &[Size], viewport: Size, fit: Fit, options: &LayoutOptio
     scale.is_finite().then(|| scale.clamp(ZOOM_RANGE.start() * SCREEN_POINTS_PER_POINT, ZOOM_RANGE.end() * SCREEN_POINTS_PER_POINT))
 }
 
+/// Fit to the edges of the paper in a view which limits panning to those same edges.
+/// Continuous views use one scale throughout the document, including across mixed-size spreads.
+#[cfg(feature = "ui")]
+pub(crate) fn paper_width_scale(sizes: &[Size], viewport: Size, options: &LayoutOptions, spacing: &PageSpacing, current: usize) -> Option<f64> {
+    if sizes.is_empty() {
+        return None;
+    }
+    // Gapless layout rounds each paper width to whole screen points.
+    let width = sane_extent(viewport.width);
+    let width = if options.page_gaps { width } else { width.floor() };
+    let gap = if options.page_gaps { spacing.gap } else { 0.0 };
+    let row = if options.continuous { 0..sizes.len() } else { shown_row(sizes.len(), current, options) };
+    let pages = &sizes[row.clone()];
+    let scale = match options.display {
+        PageDisplay::Single => width / pages.iter().map(|page| sane_dim(page.width)).fold(1.0, f64::max),
+        PageDisplay::TwoUp => {
+            // A cover sits on the right side of the spread. The remaining pages pair in reading order.
+            let cover = options.cover && row.start == 0;
+            let (cover, rest) = pages.split_at(usize::from(cover));
+            let cover_scale = cover.first().map_or(f64::INFINITY, |page| (width - gap) / (2.0 * sane_dim(page.width)));
+            rest.chunks(2)
+                .map(|pair| {
+                    let across: f64 = pair.iter().map(|page| sane_dim(page.width)).sum();
+                    (width - if pair.len() == 2 { gap } else { 0.0 }) / across
+                })
+                .fold(cover_scale, f64::min)
+        }
+        PageDisplay::Columns => fit_scale(sizes, viewport, Fit::Width, options, spacing, Some(current))?,
+    };
+    // A product or the sum of two widths can round up by an ulp at the boundary.
+    // Stay inside the same rounded width that decides whether horizontal scrolling is possible.
+    Some((scale * (1.0 - 4.0 * f64::EPSILON)).clamp(ZOOM_RANGE.start() * SCREEN_POINTS_PER_POINT, ZOOM_RANGE.end() * SCREEN_POINTS_PER_POINT))
+}
+
 /// When not continuous, the pages of the row shown: the current page, or the current spread. With
 /// a cover, page 0 is alone and spreads are (1, 2), (3, 4), …; without, (0, 1), (2, 3). Empty for
 /// no pages.

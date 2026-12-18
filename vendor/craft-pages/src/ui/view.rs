@@ -20,7 +20,8 @@ use self::pager::wheel_turn;
 use self::pictures::{PageMetrics, PagePictures, page_stores, picture_options};
 use super::access::AccessDescriber;
 use crate::layout::{
-    Fit, LayoutOptions, PageDisplay, PageSpacing, PagedLayout, SCREEN_POINTS_PER_POINT, ViewDefaults, ZOOM_RANGE, fit_scale, place_pages, shown_row,
+    Fit, LayoutOptions, PageDisplay, PageSpacing, PagedLayout, SCREEN_POINTS_PER_POINT, ViewDefaults, ZOOM_RANGE, fit_scale, paper_width_scale,
+    place_pages, shown_row,
 };
 use craft_behavior::geometry::{SnapOptions, SnapTarget, SnapTargets};
 use craft_behavior::kurbo::{Point, Rect as DocRect, Size};
@@ -535,8 +536,8 @@ impl<'a> PageView<'a> {
         self
     }
 
-    /// Limit horizontal panning to the edges of the paper. Fitting and placing pages still use
-    /// the layout's normal insets. In discrete mode only the displayed page or spread counts.
+    /// Limit horizontal panning and Fit Width to the edges of the paper. In discrete mode only
+    /// the displayed page or spread counts.
     #[must_use]
     pub fn limit_horizontal_pan_to_pages(mut self) -> Self {
         self.horizontal_page_bounds = true;
@@ -2017,15 +2018,19 @@ impl Geometry<'_> {
         let options = self.layout_options(state);
         let spread = self.fill_screen && options.display == PageDisplay::TwoUp && !options.continuous;
         let row = shown_row(self.sizes.len(), state.current, &options);
+        let paper_fit = self.horizontal_page_bounds && state.fit == Fit::Width;
+        let spacing = if paper_fit { PageSpacing { side: 0.0, ..self.spacing } } else { self.spacing };
         let fitted = if spread {
-            spread_fit_scale(self.sizes.get(row.clone()).unwrap_or(&[]), self.viewport, state.fit, &options, &self.spacing)
+            spread_fit_scale(self.sizes.get(row.clone()).unwrap_or(&[]), self.viewport, state.fit, &options, &spacing)
+        } else if paper_fit {
+            paper_width_scale(self.sizes, self.viewport, &options, &spacing, state.current)
         } else {
-            fit_scale(self.sizes, self.viewport, state.fit, &options, &self.spacing, Some(state.current))
+            fit_scale(self.sizes, self.viewport, state.fit, &options, &spacing, Some(state.current))
         };
         let scale = fitted
             .unwrap_or(state.zoom * SCREEN_POINTS_PER_POINT)
             .clamp(ZOOM_RANGE.start() * SCREEN_POINTS_PER_POINT, ZOOM_RANGE.end() * SCREEN_POINTS_PER_POINT);
-        let mut layout = place_pages(self.sizes, scale, self.viewport, &options, &self.spacing);
+        let mut layout = place_pages(self.sizes, scale, self.viewport, &options, &spacing);
         if spread {
             centre_row(&mut layout, row, self.viewport.width);
         }
